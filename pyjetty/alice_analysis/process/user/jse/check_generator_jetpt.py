@@ -1,5 +1,6 @@
 import re
 import glob
+import math
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -11,7 +12,11 @@ import json
 # CONFIG
 # ─────────────────────────────────────────────
 
-target_jet_pts = [50, 100, 200, 500]
+target_jet_pts = [10, 20, 40, 60, 80, 100, 120, 150, 200, 500]
+
+# Jet pt bins [target, next target) -> 10-20 ... 200-500, same convention as
+# process_jets_jse.py; the last target (500) is only the top edge.
+JET_PT_BINS = list(zip(target_jet_pts[:-1], target_jet_pts[1:]))
 
 pythia_jobid = "53423546" #"51506550"
 herwig_jobid = "54380351" #"1006458"
@@ -23,26 +28,33 @@ output_dir   = f"/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/plots/py
 
 herwig_json  = f"/global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/process/user/jse/herwig_scale_factors_{herwig_jobid}.json"
 
-# File index ranges for each pt bin in the Pythia slurm outputs
+# File index ranges for each pt bin in the Pythia slurm outputs: consecutive
+# blocks of FILES_PER_BIN array tasks, ordered as in JET_PTS of the
+# generation script (pt bin i -> tasks i*FILES_PER_BIN+1 .. (i+1)*FILES_PER_BIN)
+FILES_PER_BIN = 500
 slurm_ranges = {
-    50:  (1,   100),
-    100: (101, 200),
-    200: (201, 300),
-    500: (301, 400),
+    lo: (i * FILES_PER_BIN + 1, (i + 1) * FILES_PER_BIN)
+    for i, (lo, _) in enumerate(JET_PT_BINS)
 }
 
 BIN_WIDTH = 1.0  # GeV
 
 
+def subplot_grid(n):
+    """(nrows, ncols) for n subplot panels."""
+    ncols = math.ceil(math.sqrt(n))
+    return math.ceil(n / ncols), ncols
+
+
 def plot_jet_pt_counts():
-    for i, target_jet_pt in enumerate(target_jet_pts):
+    for lo, hi in JET_PT_BINS:
 
-        print("analyzing jet pt:", target_jet_pt, "GeV")
+        print("analyzing jet pt bin:", lo, "-", hi, "GeV")
 
-        pythia_path = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/pythia_otf/{pythia_jobid}/{target_jet_pt}gev/JetsForAnalysisCombined.parquet"
-        herwig_path = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_gen/{herwig_jobid}/{target_jet_pt}gev/JetsForAnalysisCombined.parquet"
-        # herwig_path = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/storage/herwig/{herwig_jobid}/{target_jet_pt}gev/JetsForAnalysisCombined.parquet"
-                    
+        pythia_path = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/pythia_otf/{pythia_jobid}/{lo}gev/JetsForAnalysisCombined.parquet"
+        herwig_path = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_gen/{herwig_jobid}/{lo}gev/JetsForAnalysisCombined.parquet"
+        # herwig_path = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/storage/herwig/{herwig_jobid}/{lo}gev/JetsForAnalysisCombined.parquet"
+
         # 1. Load the Parquet files
         # Note: You may need to install 'fastparquet' or 'pyarrow'
         df_pythia = pd.read_parquet(pythia_path, columns=['jet_pt', 'jet_id'])
@@ -51,12 +63,10 @@ def plot_jet_pt_counts():
         # 2. Setup the figure
         plt.figure(figsize=(10, 7))
 
-        # Define common histogram settings
-        # Based on your .describe(), p_T is around 100.
-        # We use density=True to compare shapes if the file sizes differ.
+        # Define common histogram settings spanning the analysis bin
         hist_settings = {
-            'bins': target_jet_pt*2+1, 
-            'range': (0, target_jet_pt*2+1), 
+            'bins': hi + 1,
+            'range': (0, hi + 1),
             'alpha': 0.6,
             # 'density': True, # This normalizes the histogram
             'histtype': 'step', # 'step' is standard for HEP plots
@@ -70,7 +80,7 @@ def plot_jet_pt_counts():
         plt.hist(df_herwig['jet_pt'], color='red', label='Herwig', **hist_settings)
 
         # 5. Labeling and Aesthetics
-        plt.title('Jet $p_T$ Distribution Comparison', fontsize=16)
+        plt.title(f'Jet $p_T$ Distribution Comparison ({lo}-{hi} GeV bin)', fontsize=16)
         plt.xlabel('Jet $p_T$ [GeV]', fontsize=14)
         plt.ylabel('Counts', fontsize=14)
         plt.legend(loc='upper right', fontsize=12)
@@ -80,7 +90,7 @@ def plot_jet_pt_counts():
         print("Saving histograms now")
         plt.tight_layout()
         # plt.show()
-        output_name = f"/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/plots/pythia_vs_herwig/starting_all_jetpt_inclusive_jetpt{target_jet_pt}gev.pdf"
+        output_name = f"/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/plots/pythia_vs_herwig/starting_all_jetpt_inclusive_jetpt{lo}gev.pdf"
         plt.savefig(output_name, bbox_inches='tight')
 
         plt.close('all') # Essential: frees the memory used by the figure
@@ -201,27 +211,27 @@ print("=" * 60)
 # Load Herwig scale factors from JSON
 herwig_scale_factors = load_herwig_scale_factors(herwig_json)
 
-fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+fig, axes = plt.subplots(*subplot_grid(len(JET_PT_BINS)), figsize=(16, 10))
 axes = axes.flatten()
 
-for i, target_jet_pt in enumerate(target_jet_pts):
+for i, (lo, hi) in enumerate(JET_PT_BINS):
     ax = axes[i]
 
     # --- Get scale factors ---
-    pythia_scale_f = get_pythia_scale_factor(target_jet_pt)   # mb/event
-    herwig_scale_f = herwig_scale_factors[target_jet_pt]       # nb/event
+    pythia_scale_f = get_pythia_scale_factor(lo)   # mb/event
+    herwig_scale_f = herwig_scale_factors[lo]       # nb/event
 
     # --- Load parquets ---
-    pythia_path = os.path.join(parquet_base, f"{target_jet_pt}gev", "JetsForAnalysisCombined.parquet")
-    herwig_path = os.path.join(herwig_base,  f"{target_jet_pt}gev", "JetsForAnalysisCombined.parquet")
+    pythia_path = os.path.join(parquet_base, f"{lo}gev", "JetsForAnalysisCombined.parquet")
+    herwig_path = os.path.join(herwig_base,  f"{lo}gev", "JetsForAnalysisCombined.parquet")
 
-    print(f"\n  Loading parquets for {target_jet_pt} GeV...")
+    print(f"\n  Loading parquets for {lo}-{hi} GeV bin...")
     df_pythia = pd.read_parquet(pythia_path, columns=['jet_pt', 'jet_id'])
     df_herwig = pd.read_parquet(herwig_path, columns=['jet_pt', 'jet_id'])
     print(f"    Pythia jets: {len(df_pythia)},  Herwig jets: {len(df_herwig)}")
 
-    # --- Define bins ---
-    pt_max      = target_jet_pt * 2
+    # --- Define bins (span the analysis bin) ---
+    pt_max      = hi
     bins        = np.arange(0, pt_max + BIN_WIDTH, BIN_WIDTH)
     bin_centers = 0.5 * (bins[:-1] + bins[1:])
 
@@ -245,23 +255,22 @@ for i, target_jet_pt in enumerate(target_jet_pts):
     ax.step(bin_centers[herwig_mask], herwig_xsec[herwig_mask],
             where='mid', color='red',  linewidth=2, label='Herwig')
 
-    ax.axvline(x=target_jet_pt, color='black', linestyle='--',
-               linewidth=1.5, label=f'Target $p_T$ = {target_jet_pt} GeV')
+    ax.axvline(x=lo, color='black', linestyle='--',
+               linewidth=1.5, label=f'Bin {lo}-{hi} GeV')
 
     ax.set_yscale('log')
     ax.set_xlim(0, pt_max)
     ax.set_xlabel(r'Charged jet $p_T$ [GeV]', fontsize=13)
     ax.set_ylabel(r'$d\sigma/dp_T$ [pb/GeV]', fontsize=13)
-    ax.set_title(
-        rf'$\hat{{p}}_{{T,\mathrm{{min}}}}$ = {int(target_jet_pt * 0.8)} GeV  '
-        rf'(target $p_T$ = {target_jet_pt} GeV)',
-        fontsize=12
-    )
+    ax.set_title(rf'Jet $p_T$ bin {lo}-{hi} GeV', fontsize=12)
     ax.legend(fontsize=11)
     ax.grid(True, linestyle='--', alpha=0.5)
 
     del df_pythia
     del df_herwig
+
+for ax in axes[len(JET_PT_BINS):]:
+    ax.set_visible(False)
 
 plt.suptitle(r'Jet $p_T$ Cross Section: Pythia vs Herwig', fontsize=16, y=1.01)
 plt.tight_layout()
@@ -279,27 +288,27 @@ print("\n" + "="*60)
 print("Creating Herwig/Pythia ratio plot...")
 print("="*60)
 
-fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+fig, axes = plt.subplots(*subplot_grid(len(JET_PT_BINS)), figsize=(16, 10))
 axes = axes.flatten()
 
-for i, target_jet_pt in enumerate(target_jet_pts):
+for i, (lo, hi) in enumerate(JET_PT_BINS):
     ax = axes[i]
 
     # --- Get scale factors ---
-    pythia_scale_f = get_pythia_scale_factor(target_jet_pt)   # mb/event
-    herwig_scale_f = herwig_scale_factors[target_jet_pt]       # nb/event
+    pythia_scale_f = get_pythia_scale_factor(lo)   # mb/event
+    herwig_scale_f = herwig_scale_factors[lo]       # nb/event
 
     # --- Load parquets ---
-    pythia_path = os.path.join(parquet_base, f"{target_jet_pt}gev", "JetsForAnalysisCombined.parquet")
-    herwig_path = os.path.join(herwig_base,  f"{target_jet_pt}gev", "JetsForAnalysisCombined.parquet")
+    pythia_path = os.path.join(parquet_base, f"{lo}gev", "JetsForAnalysisCombined.parquet")
+    herwig_path = os.path.join(herwig_base,  f"{lo}gev", "JetsForAnalysisCombined.parquet")
 
-    print(f"\n  Loading parquets for {target_jet_pt} GeV...")
+    print(f"\n  Loading parquets for {lo}-{hi} GeV bin...")
     df_pythia = pd.read_parquet(pythia_path, columns=['jet_pt', 'jet_id'])
     df_herwig = pd.read_parquet(herwig_path, columns=['jet_pt', 'jet_id'])
     print(f"    Pythia jets: {len(df_pythia)},  Herwig jets: {len(df_herwig)}")
 
-    # --- Define bins ---
-    pt_max      = target_jet_pt * 2
+    # --- Define bins (span the analysis bin) ---
+    pt_max      = hi
     bins        = np.arange(0, pt_max + BIN_WIDTH, BIN_WIDTH)
     bin_centers = 0.5 * (bins[:-1] + bins[1:])
 
@@ -320,23 +329,22 @@ for i, target_jet_pt in enumerate(target_jet_pts):
     ax.step(bin_centers[valid_mask], ratio[valid_mask],
             where='mid', color='purple', linewidth=2)
     ax.axhline(y=1.0, color='black', linestyle='--', linewidth=1.5, label='Herwig = Pythia')
-    ax.axvline(x=target_jet_pt, color='black', linestyle='--',
-               linewidth=1.5, label=f'Target $p_T$ = {target_jet_pt} GeV')
+    ax.axvline(x=lo, color='black', linestyle='--',
+               linewidth=1.5, label=f'Bin {lo}-{hi} GeV')
 
     ax.set_xlim(0, pt_max)
     ax.set_ylim(0.0, 2.0)
     ax.set_xlabel(r'Charged jet $p_T$ [GeV]', fontsize=13)
     ax.set_ylabel(r'Herwig / Pythia', fontsize=13)
-    ax.set_title(
-        rf'$\hat{{p}}_{{T,\mathrm{{min}}}}$ = {int(target_jet_pt * 0.8)} GeV  '
-        rf'(target $p_T$ = {target_jet_pt} GeV)',
-        fontsize=12
-    )
+    ax.set_title(rf'Jet $p_T$ bin {lo}-{hi} GeV', fontsize=12)
     ax.legend(fontsize=11)
     ax.grid(True, linestyle='--', alpha=0.5)
 
     del df_pythia
     del df_herwig
+
+for ax in axes[len(JET_PT_BINS):]:
+    ax.set_visible(False)
 
 plt.suptitle(r'Charged jet $p_T$ Cross Section Ratio: Herwig / Pythia', fontsize=16, y=1.01)
 plt.tight_layout()
@@ -363,16 +371,16 @@ def plot_jets_per_event():
     print("Creating 'jets per event' comparison plot...")
     print("=" * 60)
 
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    fig, axes = plt.subplots(*subplot_grid(len(JET_PT_BINS)), figsize=(16, 10))
     axes = axes.flatten()
 
-    for i, target_jet_pt in enumerate(target_jet_pts):
+    for i, (lo, hi) in enumerate(JET_PT_BINS):
         ax = axes[i]
 
-        pythia_path = os.path.join(parquet_base, f"{target_jet_pt}gev", "JetsForAnalysisCombined.parquet")
-        herwig_path = os.path.join(herwig_base,  f"{target_jet_pt}gev", "JetsForAnalysisCombined.parquet")
+        pythia_path = os.path.join(parquet_base, f"{lo}gev", "JetsForAnalysisCombined.parquet")
+        herwig_path = os.path.join(herwig_base,  f"{lo}gev", "JetsForAnalysisCombined.parquet")
 
-        print(f"\n  Loading parquets for {target_jet_pt} GeV...")
+        print(f"\n  Loading parquets for {lo}-{hi} GeV bin...")
         df_pythia = pd.read_parquet(pythia_path, columns=['event_id', 'jet_id'])
         df_herwig = pd.read_parquet(herwig_path, columns=['event_id', 'jet_id'])
 
@@ -403,16 +411,15 @@ def plot_jets_per_event():
         ax.set_yscale('log')
         ax.set_xlabel('Number of jets per event', fontsize=13)
         ax.set_ylabel('Fraction of events', fontsize=13)
-        ax.set_title(
-            rf'$\hat{{p}}_{{T,\mathrm{{min}}}}$ = {int(target_jet_pt * 0.8)} GeV  '
-            rf'(target $p_T$ = {target_jet_pt} GeV)',
-            fontsize=12
-        )
+        ax.set_title(rf'Jet $p_T$ bin {lo}-{hi} GeV', fontsize=12)
         ax.legend(fontsize=11)
         ax.grid(True, linestyle='--', alpha=0.5)
 
         del df_pythia
         del df_herwig
+
+    for ax in axes[len(JET_PT_BINS):]:
+        ax.set_visible(False)
 
     plt.suptitle(r'Number of jets per event: Pythia vs Herwig', fontsize=16, y=1.01)
     plt.tight_layout()

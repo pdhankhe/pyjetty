@@ -6,7 +6,7 @@
 #SBATCH --qos=shared
 #SBATCH --constraint=cpu
 #SBATCH --time=4:00:00
-#SBATCH --array=1-2000
+#SBATCH --array=1-4500
 #SBATCH --exclude=nid004104,nid004160,nid004149
 #SBATCH --output=/global/cfs/projectdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/slurm-%A_%a.out
 #SBATCH --mem=20GB
@@ -15,10 +15,11 @@
 
 # I want to generate files files with 150K events. I need about 100x the events. So I will run 100x this amount for each pt hat bin
 
-JET_PTS=(50 100 200 500)
+# JET_PTS=(50 100 200 500)
+JET_PTS=(10 20 40 60 80 100 120 150 200)
 # NUM_PT_BINS=${#JET_PTS[@]}
 
-NEVENTS_PER_FILE=150000 #150k events per file, 1000 files = 75M events total per pt-hat
+NEVENTS_PER_FILE=150000 #150k events per file, 500 files per pt-hat = 75M events total per pt-hat
 
 PT_BIN=$(( (SLURM_ARRAY_TASK_ID - 1) / 500 + 1 ))
 CORE_IN_BIN=$(( (SLURM_ARRAY_TASK_ID - 1) % 500 + 1 ))

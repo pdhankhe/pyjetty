@@ -13,17 +13,12 @@ jobid = "54380351"
 herwig_base   = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/hepmc/{jobid}"
 output_json   = f"herwig_scale_factors_{jobid}.json"  # will be read by the main plotting script
 
-target_jet_pts = [50, 100, 200, 500]
+target_jet_pts = [10, 20, 40, 60, 80, 100, 120, 150, 200, 500]
 
 # Subdirectory name for each pt bin (use folder names like '50gev', etc)
-pt_to_subdir = {
-    50:  '50gev',
-    100: '100gev',
-    200: '200gev',
-    500: '500gev',
-}
+pt_to_subdir = {pt: f"{pt}gev" for pt in target_jet_pts}
 
-N_DIRS = 750  # directories per pt bin
+N_DIRS = 500  # directories (array tasks) per pt bin; the old 54380351 campaign used 750
 
 
 # ─────────────────────────────────────────────

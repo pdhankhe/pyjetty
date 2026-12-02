@@ -39,9 +39,10 @@ ROOT.TH1.SetDefaultSumw2()
 ROOT.TH2.SetDefaultSumw2()
 
 class MyAnalysis:
-    def __init__(self, def_gen, narrow=False):
+    def __init__(self, def_gen, narrow=False, zcuts=(0.1, 0.2), no_maxkt=False):
         # Jet pts
-        self.target_jet_pts = [ 50, 100, 200, 500 ]
+        # self.target_jet_pts = [ 50, 100, 200, 500 ]
+        self.target_jet_pts = [ 10, 20, 40, 60, 80, 100, 120, 150, 200, 500 ]
         self.gen = def_gen
         self.narrow = narrow
         
@@ -55,8 +56,10 @@ class MyAnalysis:
 
         # Cut definitions
         # Use soft drop ('sd') with a z cut, or use max kt ('maxkt') selection.
-        self.cut_configs = [ ("sd", 0.1), ("maxkt", None) ]
-        # Example: self.cut_configs = [("sd", 0.1), ("maxkt", None)]
+        # self.cut_configs = [ ("sd", 0.1), ("maxkt", None) ]
+        self.cut_configs = [("sd", z) for z in zcuts]
+        if not no_maxkt:
+            self.cut_configs.append(("maxkt", None))
 
         # EEC definitions
         self.trk_thrd = 1
@@ -106,14 +109,20 @@ class MyAnalysis:
             hist.SetMarkerStyle(markerstyle)
             hist.SetMarkerColor(color)
 
-    def book_histograms(self, target_jetpt, cut_mode, cut_value, partontype):
+    def book_histograms(self, target_jetpt, cut_mode, cut_value, partontype, pt_hi=None):
         nbins = 25
         xmin, xmax = 0.001, 1.0
         ptrl_xmin, ptrl_xmax = 0.1, 50
         log_bins = np.logspace(np.log10(xmin), np.log10(xmax), nbins + 1)
         ptrl_log_bins = np.logspace(np.log10(ptrl_xmin), np.log10(ptrl_xmax), nbins + 1)
-        pt_bins = np.arange(int(target_jetpt / 2), target_jetpt * 1.2 + 2, dtype=float)
-        radpt_bins = np.linspace(0, int(target_jetpt * 1.2 + 2), int(target_jetpt * 1.2 + 2) + 1)
+        if pt_hi is None:
+            # legacy (narrow) ranges: window around the target pt
+            pt_lo, pt_hi_eff = int(target_jetpt / 2), int(target_jetpt * 1.2 + 2)
+        else:
+            # wide-mode bin [target_jetpt, pt_hi): histogram spans the bin (+2 GeV margin)
+            pt_lo, pt_hi_eff = int(target_jetpt), int(pt_hi + 2)
+        pt_bins = np.arange(pt_lo, pt_hi_eff, dtype=float)
+        radpt_bins = np.linspace(0, pt_hi_eff, pt_hi_eff + 1)
         radkt_bins = np.linspace(-5, 5, nbins + 1)
 
         cut_tag = self.format_cut_tag(cut_mode, cut_value)
@@ -297,6 +306,17 @@ class MyAnalysis:
         for i, target_jetpt in enumerate(self.target_jet_pts):
             # if i == 0 and self.gen == "pythia":
             #     continue  # skip 50 GeV for pythia, as it is already done
+
+            # Jet pt bin for this target: narrow mode [target, 1.1*target);
+            # wide mode [target, next target), with the last target (500)
+            # serving only as the top edge of the 200-500 bin.
+            if self.narrow:
+                hi = self.narrow_hi(target_jetpt)
+            else:
+                if i + 1 >= len(self.target_jet_pts):
+                    continue
+                hi = self.target_jet_pts[i + 1]
+
             out_dir = self.output_dir()
             jp_tag = self.jetpt_tag(target_jetpt)
 
@@ -306,7 +326,6 @@ class MyAnalysis:
             
             # Choose input parquet filename depending on narrow vs wide
             if self.narrow:
-                hi = self.narrow_hi(target_jetpt)
                 combined_fname = f"FilteredJetsForAnalysisCombined_{target_jetpt}_{hi}.parquet"
             else:
                 combined_fname = "FilteredJetsForAnalysisCombined.parquet"
@@ -337,11 +356,7 @@ class MyAnalysis:
             grouped_jets = df.groupby(['event_id', 'jet_id'])
 
             # Source label to look up avg_pt_rad for this bin
-            if self.narrow:
-                source_label = f"{target_jetpt}-{self.narrow_hi(target_jetpt)}"
-            else:
-                main_hi = {50: 60, 100: 120, 200: 240, 500: 600}[target_jetpt]
-                source_label = f"{target_jetpt}-{main_hi}"
+            source_label = f"{target_jetpt}-{hi}"
 
             # Book all histograms and per-config bookkeeping up front
             hists = {}          # (cut_mode, cut_value, partontype) -> dict of hists
@@ -354,7 +369,9 @@ class MyAnalysis:
                 cut_tag = self.format_cut_tag(cut_mode, cut_value)
                 for partontype in self.partontypes:
                     key = (cut_mode, cut_value, partontype)
-                    hists[key] = self.book_histograms(target_jetpt, cut_mode, cut_value, partontype)
+                    hists[key] = self.book_histograms(
+                        target_jetpt, cut_mode, cut_value, partontype,
+                        pt_hi=None if self.narrow else hi)
                     count_records[key] = []
                     num_jets[key] = 0.
                     num_jets_passed[key] = 0.
@@ -582,14 +599,19 @@ def main():
     parser.add_argument("--narrow", action="store_true",
                         help="Use narrower bin samples (jetpt to jetpt*1.1), "
                              "output to rootfiles/narrowerbins1.1/")
+    parser.add_argument("--zcuts", type=float, nargs='+', default=[0.1, 0.2],
+                        help="Specify z-cut values for SD selection (e.g., --zcuts 0.1 0.2)")
+    parser.add_argument("--no-maxkt", action="store_true",
+                        help="Disable maxkt selection")
     args = parser.parse_args()
     gen = args.gen
 
-    analysis = MyAnalysis(gen, narrow=args.narrow)
+    analysis = MyAnalysis(gen, narrow=args.narrow, zcuts=args.zcuts, no_maxkt=args.no_maxkt)
     avg = analysis.run()
     print(f"\nAverage jet pts for {gen}:")
     for jetpt in analysis.target_jet_pts:
-        print(f"  {analysis.jetpt_tag(jetpt)}: {avg[jetpt]:.6f}")
+        if jetpt in avg:
+            print(f"  {analysis.jetpt_tag(jetpt)}: {avg[jetpt]:.6f}")
 
     # if gen == "pythia":
     #     analysis_pythia = MyAnalysis("pythia")

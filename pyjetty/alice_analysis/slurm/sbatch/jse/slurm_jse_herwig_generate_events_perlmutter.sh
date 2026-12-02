@@ -6,7 +6,7 @@
 #SBATCH --qos=shared
 #SBATCH --constraint=cpu
 #SBATCH --time=5:00:00
-#SBATCH --array=1-2000
+#SBATCH --array=1-4500
 #SBATCH --exclude=nid004104,nid004160,nid004149
 #SBATCH --output=/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/herwig/slurm-%A_%a.out
 #SBATCH --mem=20GB
@@ -15,7 +15,8 @@
 # I want to generate files files with 150K events. I need about 100x the events.
 # Before, I generated 8000 events per file. --> Going to try 5k-->10k-->30k events per file. --> 500 files per pt hat bin --> could shorten time to 3:00:00? (taking ~30 min on perlmutter)
 
-JET_PTS=(50 100 200 500)
+# JET_PTS=(50 100 200 500)
+JET_PTS=(10 20 40 60 80 100 120 150 200)
 echo "Number of pT-hat bins: ${#JET_PTS[@]}"
 
 NEVENTS_PER_FILE=30000
@@ -60,9 +61,22 @@ cd /global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/gen
 srun process_convert_herwig_hepmc_perlmutter.sh ${OUTDIR}/$HEPMC_FILE $SLURM_ARRAY_JOB_ID $SLURM_ARRAY_TASK_ID false true ${OUTDIR}/$HERWIG_LOG_FILE # last three args are D0_tree, JSE_tree, herwig log file
 
 popd
-rm $HEPMC_FILE
+
+# Compress the hepmc file and keep it (xz: best compression, removes the
+# original on success; gzip -9 as fallback if xz is unavailable)
+if [ -f "$HEPMC_FILE" ]; then
+    if command -v xz >/dev/null 2>&1; then
+        xz -9 -T0 "$HEPMC_FILE"
+        echo "hepmc file compressed to $OUTDIR/$HEPMC_FILE.xz"
+    else
+        gzip -9 "$HEPMC_FILE"
+        echo "hepmc file compressed to $OUTDIR/$HEPMC_FILE.gz"
+    fi
+else
+    echo "Warning: hepmc file '$HEPMC_FILE' not found, nothing to compress"
+fi
 rm $HERWIG_LOG_FILE
-echo "hepmc file and log files are removed"
+echo "hepmc file kept (compressed); log file removed"
 
 # Now extract just the jets
 NEW_OUTPUT_DIR="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_gen/$SLURM_ARRAY_JOB_ID/${CURRENT_PT}gev/$CORE_IN_BIN"

@@ -5,9 +5,10 @@ Build EEC response matrices from the per-jet parquet produced by script 1.
 Notes:
   groomed version   uses (groomed jet pt,   RL, weight)
   ungroomed version uses (ungroomed jet pt, RL, weight)
-  The weight is normalized by the groomed (radiator) pt in both versions, so
-  groomed pt enters the ungroomed version through the weight axis. No 4D
-  unfolding is needed.
+  The EEC weight denominator is set by --weight-den: wwradpt (default)
+  normalizes by the groomed (radiator) pt, wwjetpt by the full jet pt. With
+  wwradpt, groomed pt enters the ungroomed version through the weight axis.
+  No 4D unfolding is needed.
 
 Correction strategy (no Fakes are filled anywhere):
   * EEC:    purity correction of the raw distribution
@@ -222,7 +223,7 @@ def match_eec_pairs(det_pairs, part_pairs):
 # ---------------------------------------------------------------------------
 # Helpers: per-jet analysis and small utilities
 # ---------------------------------------------------------------------------
-def analyze_jet(cols, r, lund_gen, zcut):
+def analyze_jet(cols, r, lund_gen, zcut, weight_den):
     """Recluster one jet, find its SD split, and compute all EEC pair sets.
     SD-dependent EEC labels are absent from info['eec'] if SD fails."""
     consts = build_pseudojets(cols["const_pt"][r], cols["const_eta"][r],
@@ -257,8 +258,13 @@ def analyze_jet(cols, r, lund_gen, zcut):
     if len(subs) != 2:
         return info
     A, B = subs
-    scale = rad.perp()
-    info.update(split=split, rad=rad, A=A, B=B, pt_g=scale)
+    # EEC weight denominator (--weight-den); the groomed pt axis (pt_g) is
+    # always the radiator pt and must not follow this choice.
+    if weight_den == "wwradpt":
+        scale = rad.perp()
+    elif weight_den == "wwjetpt":
+        scale = jet.perp()
+    info.update(split=split, rad=rad, A=A, B=B, pt_g=rad.perp())
 
     cA = selected_constituents(A, TRK_THRD)
     cB = selected_constituents(B, TRK_THRD)
@@ -345,6 +351,8 @@ def main():
                     help="output ROOT file base name; the z_cut tag is appended automatically")
     ap.add_argument("--zcut", type=float, default=SD_ZCUT,
                     help="soft drop z_cut (e.g. 0.1 or 0.2)")
+    ap.add_argument("--weight-den", default="wwradpt", choices=["wwjetpt", "wwradpt"],
+                    help="choose what to use in denominator of weight: wwjetpt or wwradpt")
     ap.add_argument("--corr-rootfile", default="",
                     help="Corresponding input root file (used as a merge check on the event count)")
     args = ap.parse_args()
@@ -704,7 +712,7 @@ def main():
         # 1) analyze every jet in the event once
         infos = {}
         for r in rlist:
-            info = analyze_jet(cols, r, lund_gen, args.zcut)
+            info = analyze_jet(cols, r, lund_gen, args.zcut, args.weight_den)
             if info is not None:
                 infos[(info["level"], int(cols["jet_index"][r]))] = info
 

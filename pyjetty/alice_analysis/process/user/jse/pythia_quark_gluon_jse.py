@@ -189,77 +189,9 @@ class PythiaQuarkGluon(process_base.ProcessBase):
 			setattr(self, hist_list_name, [])
 
 
-			# for observable in self.observable_list:
-			# 	# Should only be one: observable == "EEC"
-			# 	if observable != "corr_deltajt":
-			# 		raise ValueError("Observable %s is not implemented in this script" % observable)
-
-			# 	obs_bins = getattr(self, "obs_bins_" + observable)
-			# 	# Use more finely binned pT bins for TH2s than for the RMs
-			# 	pt_bins = array.array('d', list(range(0, 201, 1)))
-			# 	rapi_bins = np.linspace(-5,5,201)
-
-
-			# 	dim = 4
-			# 	nbins  = [len(pt_bins)-1, len(pt_bins)-1, len(rapi_bins)-1, 50]
-			# 	min_li = [pt_bins[0],     pt_bins[0],      rapi_bins[0],      obs_bins[0]]
-			# 	max_li = [pt_bins[-1],    pt_bins[-1],     rapi_bins[-1],     obs_bins[-1]]
-
-			# 	nbins = (nbins)
-			# 	xmin = (min_li)
-			# 	xmax = (max_li)
-				
-			# 	nbins_array = array.array('i', nbins)
-			# 	xmin_array = array.array('d', xmin)
-			# 	xmax_array = array.array('d', xmax)
-
-			# 	obs_setting = self.obs_settings[observable]
-			# 	grooming_setting = self.obs_grooming_settings[observable]
-			# 	obs_label = self.utils.obs_label(obs_setting, grooming_setting)
-			# 	pinfo("all the settings", obs_setting, grooming_setting, obs_label)
 
 
 
-				# self.fsparsepartonJetvalue = array.array( 'd', ( 0, 0, 0 ,0 ))
-				# self.fsparsejetlevelJetvalue = array.array( 'd', ( 0, 0, 0 ))
-		
-				# partontypeslist = ["light", "gluon", "inclusive"] #["charm", "light", "gluon", "inclusive"] #got rid of quark
-
-				# for parton_type in partontypeslist:
-
-					# title = [ '#it{p}_{T}^{ch jet}', '#it{p}_{T}^{D^{0}}', 'y', '#it{R}_{L}' ]
-
-					# make THnSparse for parton EECs
-					# name = ('hsparse_%s_JetPt_%s_R%s_%s' % (observable, parton_type, jetR, obs_label)) if \
-					# 	len(obs_label) else ('h_%s_JetPt_%s_R%s' % (observable, parton_type, jetR))
-					# hsparse = ROOT.THnSparseD(name,"%s-init_hsparsejet; #it{p}_{T,%s}^{ch jet}; #it{p}_{T}^{D^{0}}; y;R_{L}^{%s}" %(parton_type[0], parton_type[0] + "-init", parton_type[0] + "-init"), dim,  nbins_array, xmin_array, xmax_array)
-					# hsparse.Sumw2()
-					# for i in range(0,dim):
-					# 	hsparse.GetAxis(i).SetTitle(title[i])
-					# 	if i == 0 or i == 1:
-					# 		hsparse.SetBinEdges(i, pt_bins)
-					# 	if i == 2:
-					# 		hsparse.SetBinEdges(i, rapi_bins)
-					# 	if i == 3:
-					# 		hsparse.SetBinEdges(i, obs_bins)
-					# setattr(self, name, hsparse)
-					# getattr(self, hist_list_name).append(hsparse)
-
-
-
-					# # make another of THnSparse for the jet level (above is pair level)
-					# name_jetpt = ('h_JetPt_%s_R%s_%s_jetlevel' % (parton_type, jetR, obs_label)) if \
-					# 	len(obs_label) else ('h_JetPt_%s_R%s_jetlevel' % (parton_type, jetR))
-					# hsparse_jetpt = ROOT.THnSparseD(name_jetpt,"%s-init_hsparsejet_jetlevel; #it{p}_{T,%s}^{ch jet}; #it{p}_{T}^{D^{0}}; y" %(parton_type[0], parton_type[0] + "-init"), dim-1,  nbins_array[:-1], xmin_array[:-1], xmax_array[:-1])
-					# hsparse_jetpt.Sumw2()
-					# for i in range(0,dim-1):
-					# 	hsparse_jetpt.GetAxis(i).SetTitle(title[i])
-					# 	if i == 0 or i == 1:
-					# 		hsparse_jetpt.SetBinEdges(i, pt_bins)
-					# 	if i == 2:
-					# 		hsparse_jetpt.SetBinEdges(i, rapi_bins)
-					# setattr(self, name_jetpt, hsparse_jetpt)
-					# getattr(self, hist_list_name).append(hsparse_jetpt)
 
 	#---------------------------------------------------------------
 	# Initiate jet defs, selectors, and sd (if required)

@@ -30,7 +30,7 @@ class PlotCurves:
         ROOT.gStyle.SetPadGridY(1)
 
         self.crosscheck = True
-        self.target_jet_pts = [ 50, 100, 200, 500 ]
+        self.target_jet_pts = [ 10, 20, 40, 60, 80, 100, 120, 150, 200, 500 ]
         self.partontypes    = ["inclusive", "quark", "gluon"]
         self.cut_modes      = [("sd", 0.1)] #, ("maxkt", None)]
         # self.z_cuts = [0.1]

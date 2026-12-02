@@ -626,7 +626,7 @@ if __name__ == "__main__":
     DataAnalysis().run(args.infile, args.outfile,
                        zcuts=args.zcuts,
                        use_maxkt=not args.no_maxkt,
-                       unweighted=args.add_noweight,
+                       unweighted=args.add_noweight, # this parameter not used, no weight included by default
                        binning=args.binning,
                        slice_prefix=args.slice_prefix,
                        njet_cutoff=args.njetcutoff,

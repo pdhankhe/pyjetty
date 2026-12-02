@@ -12,6 +12,7 @@ script can read.
 Run as:
     python precompute_avg_pt_rad.py pythia
     python precompute_avg_pt_rad.py herwig
+    (add --narrow to also process the narrow jetpt*1.1 sample files)
 """
 
 import pandas as pd
@@ -23,18 +24,20 @@ import json
 
 
 class AvgPtRadCalculator:
-    def __init__(self, gen):
+    def __init__(self, gen, narrow=False):
         self.gen = gen
-        self.target_jet_pts = [50, 100, 200, 500]
+        self.narrow = narrow
+        # Same targets as process_jets_jse.py: wide bins are
+        # [target, next target) -> 10-20 ... 200-500; the last target (500)
+        # is only the top edge of the 200-500 bin (no wide source of its own).
+        self.target_jet_pts = [10, 20, 40, 60, 80, 100, 120, 150, 200, 500]
         self.partontypes = ["inclusive", "quark", "gluon"]
-
-        # High edge of the wide "main" bin for each target jet pt
-        self.main_hi = {50: 60, 100: 120, 200: 240, 500: 600}
 
         self.jet_R = 0.4
         self.jet_def_ca = fj.JetDefinition(fj.cambridge_algorithm, 1.0)
 
-        self.cut_configs = [("sd", 0.1), ("maxkt", None)]
+        # Matches the default zcuts of process_jets_jse.py
+        self.cut_configs = [("sd", 0.1), ("sd", 0.2), ("maxkt", None)]
 
         self.trk_thrd = 1
 
@@ -71,8 +74,11 @@ class AvgPtRadCalculator:
             return max(filtered, key=lambda d: d.kt(), default=None) if filtered else None
         return None
 
-    def get_sources(self, target_jetpt):
-        """Return {source_range_label: path} for a given target jet pt bin."""
+    def get_sources(self, target_jetpt, bin_hi=None, include_narrow=False):
+        """Return {source_range_label: path} for a given target jet pt.
+        bin_hi is the wide-bin upper edge (None for the last target, which
+        has no wide bin of its own). include_narrow adds the narrow
+        (jetpt --> jetpt*1.1) sources."""
         if self.gen == "pythia":
             base = (
                 f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/"
@@ -86,17 +92,16 @@ class AvgPtRadCalculator:
         else:
             raise ValueError(f"Unknown gen: {self.gen}")
 
-        main_hi = self.main_hi[target_jetpt]
-        narrow_hi = int(round(target_jetpt * 1.1))  # e.g. 50 -> 55, 100 -> 110
-
-        sources = {
-            f"{target_jetpt}-{main_hi}": (
+        sources = {}
+        if bin_hi is not None:
+            sources[f"{target_jetpt}-{bin_hi}"] = (
                 f"{base}/FilteredJetsForAnalysisCombined.parquet"
-            ),
-            f"{target_jetpt}-{narrow_hi}": (
+            )
+        if include_narrow:
+            narrow_hi = int(round(target_jetpt * 1.1))  # e.g. 50 -> 55, 100 -> 110
+            sources[f"{target_jetpt}-{narrow_hi}"] = (
                 f"{base}/FilteredJetsForAnalysisCombined_{target_jetpt}_{narrow_hi}.parquet"
-            ),
-        }
+            )
         return sources
 
     def process_file(self, path):
@@ -162,8 +167,20 @@ class AvgPtRadCalculator:
     def run(self):
         all_results = {"gen": self.gen, "sources": {}}
 
-        for target_jetpt in self.target_jet_pts:
-            sources = self.get_sources(target_jetpt)
+        # Preserve entries from a previous run (e.g. the old 50-60/100-120/...
+        # campaign and its narrow variants) instead of dropping them.
+        if os.path.exists(self.out_path):
+            try:
+                with open(self.out_path) as f:
+                    prev = json.load(f)
+                all_results["sources"].update(prev.get("sources", {}))
+                print(f"Loaded {len(prev.get('sources', {}))} existing source entries to preserve")
+            except (json.JSONDecodeError, OSError) as e:
+                print(f"WARNING: could not read existing {self.out_path} ({e}); starting fresh")
+
+        for i, target_jetpt in enumerate(self.target_jet_pts):
+            bin_hi = self.target_jet_pts[i + 1] if i + 1 < len(self.target_jet_pts) else None
+            sources = self.get_sources(target_jetpt, bin_hi, include_narrow=self.narrow)
             for source_label, path in sources.items():
                 print(f"Processing {source_label}: {path}")
                 res = self.process_file(path)
@@ -186,9 +203,12 @@ class AvgPtRadCalculator:
 def main():
     parser = argparse.ArgumentParser(description="Precompute avg radiator pT for JSE analysis")
     parser.add_argument("gen", choices=["pythia", "herwig"], help="Generator to process")
+    parser.add_argument("--narrow", action="store_true",
+                        help="Also process the narrow (jetpt --> jetpt*1.1) sample files "
+                             "and store their avg_pt_rad entries")
     args = parser.parse_args()
 
-    calc = AvgPtRadCalculator(args.gen)
+    calc = AvgPtRadCalculator(args.gen, narrow=args.narrow)
     calc.run()
 
 
