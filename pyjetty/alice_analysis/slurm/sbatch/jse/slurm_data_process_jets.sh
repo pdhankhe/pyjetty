@@ -33,10 +33,10 @@ python ${SCRIPT_FIND_JETS} "$INFILE" "$PARQUET_OUTFILE" #--ptmin 50.0
 # Process jets - do ungroomed and groomed versions
 SCRIPT_PROCESS_JETS=/global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/process/user/jse/data_process_jets.py
 ROOT_OUTFILE=${OUTDIR}/AnalysisResults_ungroomedbins.root
-python ${SCRIPT_PROCESS_JETS} ${PARQUET_OUTFILE} ${ROOT_OUTFILE} --zcuts 0.1 0.2 --no-maxkt --add-noweight --binning ungroomed --corr-rootfile $INFILE
+python ${SCRIPT_PROCESS_JETS} ${PARQUET_OUTFILE} ${ROOT_OUTFILE} --zcuts 0.1 0.2 --no-maxkt --binning ungroomed --corr-rootfile $INFILE --pair-deta-cut 0.008 --pair-dphi-cut 0.01 #--add-noweight
 
 ROOT_OUTFILE_GR=${OUTDIR}/AnalysisResults_groomedbins.root
-python ${SCRIPT_PROCESS_JETS} ${PARQUET_OUTFILE} ${ROOT_OUTFILE_GR} --zcuts 0.1 0.2 --no-maxkt --add-noweight --binning groomed --corr-rootfile $INFILE
+python ${SCRIPT_PROCESS_JETS} ${PARQUET_OUTFILE} ${ROOT_OUTFILE_GR} --zcuts 0.1 0.2 --no-maxkt --binning groomed --corr-rootfile $INFILE --pair-deta-cut 0.008 --pair-dphi-cut 0.01 #--add-noweight
 
 # Move stdout to appropriate folder
 cd /global/cfs/projectdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/data/${EXISTING_JOBID}/ #before was hepmc

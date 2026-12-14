@@ -40,6 +40,7 @@ import pandas as pd
 import fastjet as fj
 import fjcontrib
 import ecorrel
+from run_polarity import bfield_sign   # field polarity per run (dphi* pair cut)
 import ROOT
 import array
 
@@ -56,8 +57,11 @@ ROOT.gSystem.Load("libRooUnfold")
 JET_R      = 0.4
 SD_ZCUT    = 0.1          # soft drop zcut (beta = 0 implied by z() cut)
 TRK_THRD   = 1.0          # track pt threshold used inside EEC
-DPHI_CUT   = -9999        # off
-DETA_CUT   = -9999        # off
+# Track-pair efficiency systematic (off by default): --pair-deta-cut and
+# --pair-dphi-cut reject DETECTOR-level EEC pairs via the ecorrel
+# CorrelatorBuilder cuts. Particle-level pairs are never cut. ecorrel treats
+# any cut value <= -1 as "off"; PAIR_CUT_OFF is what is passed when a cut is None.
+PAIR_CUT_OFF = -9999
 POWER      = 1
 NMAX       = 2
 PION_MASS  = 0.13957
@@ -95,15 +99,22 @@ VERSIONS = ["groomed", "ungroomed"]
 # ---------------------------------------------------------------------------
 # Helpers: jet building and EECs
 # ---------------------------------------------------------------------------
-def build_pseudojets(const_pt, const_eta, const_phi, const_label):
-    """Rebuild a vectorPJ from stored constituents; label -> user_index."""
+def build_pseudojets(const_pt, const_eta, const_phi, const_label, const_charge=None, bsign=1):
+    """Rebuild a vectorPJ from stored constituents; label -> user_index,
+    charge (if known) and field polarity bsign (+1/-1) of the run -> stored on
+    the particle via ecorrel.set_charge (survives reclustering; used by
+    ecorrel's dphi* pair cut)."""
+    if const_charge is None:
+        const_charge = [None] * len(const_pt)
     v = fj.vectorPJ()
-    for pt, eta, phi, lab in zip(const_pt, const_eta, const_phi, const_label):
+    for pt, eta, phi, lab, q in zip(const_pt, const_eta, const_phi, const_label, const_charge):
         px, py = pt * math.cos(phi), pt * math.sin(phi)
         pz = pt * math.sinh(eta)
         E = math.sqrt(px * px + py * py + pz * pz + PION_MASS * PION_MASS)
         pj = fj.PseudoJet(px, py, pz, E)
         pj.set_user_index(int(lab))
+        if q is not None:
+            ecorrel.set_charge(pj, int(q), bsign)
         v.push_back(pj)
     return v
 
@@ -137,7 +148,7 @@ def selected_constituents(sj, trk_thrd):
     return out
 
 
-def compute_eec_pairs(c_select, scale, c_select_B=None):
+def compute_eec_pairs(c_select, scale, c_select_B=None, dphi_cut=None, deta_cut=None):
     """
     Run CorrelatorBuilder and return a list of pairs:
         (RL, weight, label_i, label_j)
@@ -145,11 +156,19 @@ def compute_eec_pairs(c_select, scale, c_select_B=None):
     Two-collection (A x B) case: the C++ CorrelatorBuilder stores every A-B
     pair twice, alternating AB (idx1->A, idx2->B) and BA (idx1->B, idx2->A).
     Each index is read from the collection it belongs to.
+
+    dphi_cut / deta_cut (None = off) are passed to ecorrel, which rejects a
+    pair if |dphi*| < dphi_cut AND |deta| < deta_cut (only the active cut if just
+    one is on); dphi* uses the charges stored with ecorrel.set_charge. Note that ecorrel also
+    returns the i == j self-pairs (RL = 0); these have dphi = deta = 0, so they
+    are removed whenever a cut is on. They only populate the RL underflow.
     """
+    dphi = PAIR_CUT_OFF if dphi_cut is None else dphi_cut
+    deta = PAIR_CUT_OFF if deta_cut is None else deta_cut
     if c_select_B is None:
-        eec = ecorrel.CorrelatorBuilder(c_select, scale, NMAX, POWER, DPHI_CUT, DETA_CUT)
+        eec = ecorrel.CorrelatorBuilder(c_select, scale, NMAX, POWER, dphi, deta)
     else:
-        eec = ecorrel.CorrelatorBuilder(c_select, c_select_B, scale, NMAX, POWER, DPHI_CUT, DETA_CUT)
+        eec = ecorrel.CorrelatorBuilder(c_select, c_select_B, scale, NMAX, POWER, dphi, deta)
 
     corr = eec.correlator(2)
     rs   = corr.rs()
@@ -223,11 +242,24 @@ def match_eec_pairs(det_pairs, part_pairs):
 # ---------------------------------------------------------------------------
 # Helpers: per-jet analysis and small utilities
 # ---------------------------------------------------------------------------
-def analyze_jet(cols, r, lund_gen, zcut, weight_den):
+def analyze_jet(cols, r, lund_gen, zcut, weight_den, det_pair_cuts=None):
     """Recluster one jet, find its SD split, and compute all EEC pair sets.
-    SD-dependent EEC labels are absent from info['eec'] if SD fails."""
+    SD-dependent EEC labels are absent from info['eec'] if SD fails.
+    det_pair_cuts = {"dphi_cut": .., "deta_cut": ..} is applied to
+    detector-level jets only."""
+    level = str(cols["level"][r])
+    # field polarity of the anchored run: only needed for the det-level dphi* cut
+    bsign = 1
+    if (level == "det" and det_pair_cuts and det_pair_cuts.get("dphi_cut") is not None
+            and "const_charge" in cols):
+        if "run_number" not in cols:
+            raise KeyError("dphi* cut needs the anchored run number (field polarity), but the "
+                           "parquet has no 'run_number' column: regenerate it with anchmc_find_jets.py")
+        bsign = bfield_sign(cols["run_number"][r])
     consts = build_pseudojets(cols["const_pt"][r], cols["const_eta"][r],
-                              cols["const_phi"][r], cols["const_label"][r])
+                              cols["const_phi"][r], cols["const_label"][r],
+                              cols["const_charge"][r] if "const_charge" in cols else None,
+                              bsign)
     jet, cs = recluster_ca(consts)
     if jet is None:
         return None
@@ -246,9 +278,10 @@ def analyze_jet(cols, r, lund_gen, zcut, weight_den):
         "partner": None,                      # filled when linking matched jets
         "pair_match": {},                     # lab -> (matched, tr_unmatched, det_unmatched)
     }
+    cuts = (det_pair_cuts or {}) if info["level"] == "det" else {}
 
     info["eec"]["full_ungroomed"] = compute_eec_pairs(
-        selected_constituents(jet, TRK_THRD), jet.perp())
+        selected_constituents(jet, TRK_THRD), jet.perp(), **cuts)
 
     split = select_split_sd(info["lund"], zcut)
     if split is None:
@@ -268,10 +301,10 @@ def analyze_jet(cols, r, lund_gen, zcut, weight_den):
 
     cA = selected_constituents(A, TRK_THRD)
     cB = selected_constituents(B, TRK_THRD)
-    info["eec"]["AA"]  = compute_eec_pairs(cA, scale)
-    info["eec"]["BB"]  = compute_eec_pairs(cB, scale)
-    info["eec"]["AB"]  = compute_eec_pairs(cA, scale, cB)
-    info["eec"]["rad"] = compute_eec_pairs(selected_constituents(rad, TRK_THRD), scale)
+    info["eec"]["AA"]  = compute_eec_pairs(cA, scale, **cuts)
+    info["eec"]["BB"]  = compute_eec_pairs(cB, scale, **cuts)
+    info["eec"]["AB"]  = compute_eec_pairs(cA, scale, cB, **cuts)
+    info["eec"]["rad"] = compute_eec_pairs(selected_constituents(rad, TRK_THRD), scale, **cuts)
     return info
 
 
@@ -344,7 +377,11 @@ def tagged_output(path, zcut):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-def main():
+def main(argv=None, jets=None, n_events=None):
+    """Command line: main() reads the parquet given as `input`.
+    From Python (e.g. fastsim_make_rms.py): pass argv (list of CLI arguments),
+    jets (awkward array with the same fields as the anchmc_find_jets.py
+    parquet) and n_events (number of generated events, for hNevents)."""
     ap = argparse.ArgumentParser()
     ap.add_argument("input", help="input parquet file (from script 1)")
     ap.add_argument("-o", "--output", default="response.root",
@@ -355,10 +392,33 @@ def main():
                     help="choose what to use in denominator of weight: wwjetpt or wwradpt")
     ap.add_argument("--corr-rootfile", default="",
                     help="Corresponding input root file (used as a merge check on the event count)")
-    args = ap.parse_args()
+    ap.add_argument("--pair-deta-cut", type=float, default=None,
+                    help="track-pair efficiency systematic: reject detector-level EEC pairs "
+                         "with |delta eta| < this value (e.g. 0.008). Off by default.")
+    ap.add_argument("--pair-dphi-cut", type=float, default=None,
+                    help="track-pair efficiency systematic: reject detector-level EEC pairs "
+                         "with |delta phi*| < this value (e.g. 0.01), as computed by ecorrel. "
+                         "Off by default. With both cuts on, a pair is rejected only if it is inside BOTH windows "
+                             "(|deta| < deta cut AND |dphi*| < dphi cut).")
+    args = ap.parse_args(argv)
 
     if not 0.0 < args.zcut < 0.5:
         sys.exit(f"--zcut must be between 0 and 0.5, got {args.zcut}")
+
+    det_pair_cuts = {"dphi_cut": args.pair_dphi_cut, "deta_cut": args.pair_deta_cut}
+    pair_tags = []
+    for name, val in (("pairdphi", args.pair_dphi_cut), ("pairdeta", args.pair_deta_cut)):
+        if val is not None:
+            pair_tags.append(f"{name}{val:g}".replace(".", "p"))   # 0.008 -> pairdeta0p008
+    if pair_tags:
+        windows = []
+        if args.pair_deta_cut is not None:
+            windows.append(f"|deta| < {args.pair_deta_cut}")
+        if args.pair_dphi_cut is not None:
+            windows.append(f"|dphi*| < {args.pair_dphi_cut}")
+        print("Pair-efficiency systematic: det-level pairs with " + " AND ".join(windows) + " rejected")
+        base, ext = os.path.splitext(args.output)
+        args.output = f"{base}_{'_'.join(pair_tags)}{ext or '.root'}"
 
     output_name = tagged_output(args.output, args.zcut)
     output_diff_name = os.path.splitext(output_name)[0] + "_ptdifferential.root"
@@ -677,7 +737,9 @@ def main():
     # Event count (merge check only)
     # -----------------------------------------------------------------------
     total_num_events = 0
-    if args.corr_rootfile != "":
+    if n_events is not None:
+        total_num_events = n_events
+    elif args.corr_rootfile != "":
         corr_file = ROOT.TFile.Open(args.corr_rootfile, "READ")
         total_num_events = corr_file.Get("eventTree").GetEntries()
         corr_file.Close()
@@ -688,13 +750,17 @@ def main():
     # -----------------------------------------------------------------------
     # Read parquet once into plain Python lists (fast row access)
     # -----------------------------------------------------------------------
-    jets = ak.from_parquet(args.input)
+    if jets is None:
+        jets = ak.from_parquet(args.input)
     if len(jets) == 0:
         print(f"Warning: File '{args.input}' contains 0 jet entries. Exiting process.")
         return
 
     fields = ["event", "level", "jet_index", "is_matched", "match_index", "mc_weight",
               "const_pt", "const_eta", "const_phi", "const_label"]
+    for f in ("const_charge", "run_number"):   # older parquets have neither
+        if f in jets.fields:
+            fields.append(f)
     cols = {f: ak.to_list(jets[f]) for f in fields}
 
     rows_by_event = defaultdict(list)
@@ -712,7 +778,7 @@ def main():
         # 1) analyze every jet in the event once
         infos = {}
         for r in rlist:
-            info = analyze_jet(cols, r, lund_gen, args.zcut, args.weight_den)
+            info = analyze_jet(cols, r, lund_gen, args.zcut, args.weight_den, det_pair_cuts)
             if info is not None:
                 infos[(info["level"], int(cols["jet_index"][r]))] = info
 

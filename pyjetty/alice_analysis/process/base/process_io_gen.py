@@ -142,7 +142,7 @@ class ProcessIO(common_base.CommonBase):
       with uproot.open(self.input_file)[event_tree_name] as event_tree:
         if not event_tree:
           raise ValueError("Tree %s not found in file %s" % (event_tree_name, self.input_file))
-        self.event_df_orig = uproot.concatenate(event_tree, self.event_columns, library="pd")
+        self.event_df_orig = event_tree.arrays(self.event_columns, library="pd")  # was uproot.concatenate(tree, ...): unsupported in uproot >= 5.7
     
       # Check if there are duplicated event ids
       #print(self.event_df_orig)
@@ -171,7 +171,7 @@ class ProcessIO(common_base.CommonBase):
     with uproot.open(self.input_file)[track_tree_name] as track_tree:
       if not track_tree:
         raise ValueError("Tree %s not found in file %s" % (track_tree_name, self.input_file))
-      track_df_orig = uproot.concatenate(track_tree, self.track_columns, library="pd")
+      track_df_orig = track_tree.arrays(self.track_columns, library="pd")  # was uproot.concatenate(tree, ...)
 
     # Load D0 tree into datadrame
     D0_tree = None
@@ -181,7 +181,7 @@ class ProcessIO(common_base.CommonBase):
       with uproot.open(self.input_file)[D0_tree_name] as D0_tree:
         if not D0_tree:
           raise ValueError("Tree %s not found in file %s" % (D0_tree_name, self.input_file))
-        D0_df_orig = uproot.concatenate(D0_tree, self.D0_columns, library="pd")
+        D0_df_orig = D0_tree.arrays(self.D0_columns, library="pd")  # was uproot.concatenate(tree, ...)
     print("D0 DF ORIG", D0_df_orig)
 
     
@@ -298,7 +298,7 @@ class ProcessIO(common_base.CommonBase):
         # Create tree with truth particle info (track_df)
         title = 'tree_Particle_gen'
         print("Length of truth track tree: %i" % len(self.track_df))
-        f.mktree(name=title, branch_types=branchdict_true, title=title)
+        f.mktree(title, branchdict_true, title=title)  # positional: keyword renamed in uproot >= 5.7
 
         # add mother information if looking at D0
         if using_D0:
@@ -336,7 +336,7 @@ class ProcessIO(common_base.CommonBase):
       if using_D0:
         D0_title = 'tree_D0_gen'
         print("Length of truth D0 tree: %i" % len(self.D0_df))
-        f.mktree(name=D0_title, branch_types=branchdict_D0_true, title=D0_title)
+        f.mktree(D0_title, branchdict_D0_true, title=D0_title)  # positional: keyword renamed in uproot >= 5.7
         f[D0_title].extend( { "run_number": self.D0_df["run_number"],
                               "ev_id": self.D0_df["ev_id"],
                               "ParticlePt": self.D0_df["ParticlePt"],
@@ -350,7 +350,7 @@ class ProcessIO(common_base.CommonBase):
       # Create tree with detector-level particle info (df)
       title = 'tree_Particle'
       print("Length of detector-level track tree: %i" % len(df))
-      f.mktree(name=title, branch_types=branchdict, title=title)
+      f.mktree(title, branchdict, title=title)  # positional: keyword renamed in uproot >= 5.7
       if using_D0:
         # print("df")
         # print(df.columns)
@@ -406,7 +406,7 @@ class ProcessIO(common_base.CommonBase):
       branchdict = {"is_ev_rej": int, "run_number": int, "ev_id": int, "z_vtx_reco": float}
       if is_jetscape:
         branchdict["event_plane_angle"] = float
-      f.mktree(name=title, branch_types=branchdict, title=title)
+      f.mktree(title, branchdict, title=title)  # positional: keyword renamed in uproot >= 5.7
       if is_jetscape:
         f[title].extend( {"is_ev_rej": self.event_df_orig["is_ev_rej"], 
                         "run_number": self.event_df_orig["run_number"], 

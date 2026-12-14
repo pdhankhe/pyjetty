@@ -38,6 +38,10 @@ ROOT.gROOT.SetBatch(True)
 ROOT.TH1.SetDefaultSumw2()
 ROOT.TH2.SetDefaultSumw2()
 
+# Herwig production to read (tree_gen/<HERWIG_JOBID>/<jetpt>gev/...).
+# Set to the 9-bin exclusive pT-hat production once it is combined.
+HERWIG_JOBID = "55293842"
+
 class MyAnalysis:
     def __init__(self, def_gen, narrow=False, zcuts=(0.1, 0.2), no_maxkt=False):
         # Jet pts
@@ -242,7 +246,9 @@ class MyAnalysis:
             return max(filtered, key=lambda d: d.kt(), default=None) if filtered else None
         return None
 
-    def FillHists(self, label, sj, hist, weight, hist_ptRL=None, avg_pt=None, sj_B=None):
+    def FillHists(self, label, sj, hist, weight, hist_ptRL=None, avg_pt=None, sj_B=None, jet_w=1.0):
+        # weight: energy-weight scale passed to ecorrel (jet or radiator pT)
+        # jet_w:  per-jet event weight (mc_weight of exclusive pT-hat bins, else 1)
         # Get constituents for this specific prong
         sj_constituents = fj.sorted_by_pt(sj.constituents())
         
@@ -269,7 +275,7 @@ class MyAnalysis:
         # Fill the histograms
         for index in range(eec_result.correlator(2).rs().size()):
             rl_value = eec_result.correlator(2).rs()[index]
-            weight_value = eec_result.correlator(2).weights()[index]
+            weight_value = eec_result.correlator(2).weights()[index] * jet_w
             hist.Fill(rl_value, weight_value)
             if hist_ptRL is not None and avg_pt is not None:
                 hist_ptRL.Fill(rl_value * avg_pt, weight_value)
@@ -336,7 +342,7 @@ class MyAnalysis:
                         f"{combined_fname}")
             elif self.gen == "herwig":
                 path = (f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/"
-                        f"generation/blianggi/herwiggen/tree_gen/55293842/{target_jetpt}gev/"
+                        f"generation/blianggi/herwiggen/tree_gen/{HERWIG_JOBID}/{target_jetpt}gev/"
                         f"{combined_fname}")
 
             # if self.gen == "pythia":
@@ -349,11 +355,23 @@ class MyAnalysis:
             #             f"FilteredJetsForAnalysisCombined.parquet")
             df = pd.read_parquet(path)
 
-            avg_jet_pt = df['jet_pt'].mean()
+            # Exclusive pT-hat bins (combine_and_filter_parquet_files.py with
+            # exclusive_pthat_bins = True): jets from several pT-hat bins, with
+            # columns pthat_bin (event_id/jet_id restart per bin) and mc_weight
+            # (sigma/N of the bin). Every fill and jet count is then weighted by
+            # mc_weight. Without these columns: unweighted, as before.
+            has_pthat_bin = 'pthat_bin' in df.columns
+            has_mc_weight = 'mc_weight' in df.columns
+            if has_mc_weight:
+                avg_jet_pt = float(np.average(df['jet_pt'], weights=df['mc_weight']))
+            else:
+                avg_jet_pt = df['jet_pt'].mean()
             avg_jet_pts[target_jetpt] = avg_jet_pt
-            print(f"target_jetpt={target_jetpt} average jet pT = {avg_jet_pt:.2f}")
+            print(f"target_jetpt={target_jetpt} average jet pT = {avg_jet_pt:.2f}"
+                  + (" (mc_weight weighted)" if has_mc_weight else ""))
 
-            grouped_jets = df.groupby(['event_id', 'jet_id'])
+            group_cols = (['pthat_bin'] if has_pthat_bin else []) + ['event_id', 'jet_id']
+            grouped_jets = df.groupby(group_cols)
 
             # Source label to look up avg_pt_rad for this bin
             source_label = f"{target_jetpt}-{hi}"
@@ -385,9 +403,11 @@ class MyAnalysis:
                     avg_pt_rad_lookup[key] = apr
 
             # ---- Single pass over all jets ----
-            for (event_idx, jet_id), jet_constituents in grouped_jets:
+            for group_key, jet_constituents in grouped_jets:
+                event_idx, jet_id = group_key[-2], group_key[-1]
+                jet_w = float(jet_constituents['mc_weight'].values[0]) if has_mc_weight else 1.0
                 if event_idx % 1000 == 0:
-                    print("event", event_idx)
+                    print("event", event_idx, f"(pthat_bin {group_key[0]})" if has_pthat_bin else "")
 
                 jet_parton_pid = jet_constituents['parton_pid'].values[0]
                 jet_true_type = self.get_parton_type(jet_parton_pid)
@@ -413,7 +433,7 @@ class MyAnalysis:
 
                     # num_jets counts all jets seen for this config/partontype (pre-cut)
                     for partontype in active_partontypes:
-                        num_jets[(cut_mode, cut_value, partontype)] += 1
+                        num_jets[(cut_mode, cut_value, partontype)] += jet_w
 
                     if selected_d is None:
                         continue
@@ -440,25 +460,26 @@ class MyAnalysis:
                     for partontype in active_partontypes:
                         key = (cut_mode, cut_value, partontype)
                         h = hists[key]
-                        num_jets_passed[key] += 1
+                        num_jets_passed[key] += jet_w
 
-                        h["jetpt_all"].Fill(jet.perp())
-                        h["jetpt_cut"].Fill(jet.perp())
-                        h["radiatorpt"].Fill(rad_pt)
-                        h["radiatorkt"].Fill(ln_kt)
-                        h["rg"].Fill(r_g)
+                        h["jetpt_all"].Fill(jet.perp(), jet_w)
+                        h["jetpt_cut"].Fill(jet.perp(), jet_w)
+                        h["radiatorpt"].Fill(rad_pt, jet_w)
+                        h["radiatorkt"].Fill(ln_kt, jet_w)
+                        h["rg"].Fill(r_g, jet_w)
 
-                        h["nA_nB"].Fill(n_A, n_B)
-                        h["nTotalUnGroomed"].Fill(n_total_ungroomed)
-                        h["nTotalGroomed"].Fill(n_total_groomed)
-                        h["combAA"].Fill(comb_AA)
-                        h["combBB"].Fill(comb_BB)
-                        h["combAB"].Fill(comb_AB)
-                        h["combTotal"].Fill(comb_total)
+                        h["nA_nB"].Fill(n_A, n_B, jet_w)
+                        h["nTotalUnGroomed"].Fill(n_total_ungroomed, jet_w)
+                        h["nTotalGroomed"].Fill(n_total_groomed, jet_w)
+                        h["combAA"].Fill(comb_AA, jet_w)
+                        h["combBB"].Fill(comb_BB, jet_w)
+                        h["combAB"].Fill(comb_AB, jet_w)
+                        h["combTotal"].Fill(comb_total, jet_w)
 
                         if len(count_records[key]) < 100:
                             count_records[key].append({
                                 "event_id": int(event_idx), "jet_id": int(jet_id),
+                                **({"pthat_bin": int(group_key[0]), "mc_weight": jet_w} if has_pthat_bin else {}),
                                 "n_A": int(n_A), "n_B": int(n_B),
                                 "n_total_ungroomed": int(n_total_ungroomed),
                                 "n_total_groomed": int(n_total_groomed),
@@ -472,22 +493,22 @@ class MyAnalysis:
 
                         # full EEC (weighted by jet pt only)
                         self.FillHists("full", jet, h["full"], jet.perp(),
-                                       hist_ptRL=h["full_ptRL"], avg_pt=avg_jet_pt)
+                                       hist_ptRL=h["full_ptRL"], avg_pt=avg_jet_pt, jet_w=jet_w)
 
                         for label, sj in (("rad", parent_radiator), ("A", subjet_a), ("B", subjet_b)):
                             xx = {"rad": "rad", "A": "AA", "B": "BB"}[label]
                             # wwjetpt: weight by jet pt, ptRL scaled by avg_jet_pt
                             self.FillHists(label, sj, h[f"{xx}_wwjetpt"], jet.perp(),
-                                           hist_ptRL=h[f"{xx}_ptRL_wwjetpt"], avg_pt=avg_jet_pt)
+                                           hist_ptRL=h[f"{xx}_ptRL_wwjetpt"], avg_pt=avg_jet_pt, jet_w=jet_w)
                             # wwradpt: weight by radiator pt, ptRL scaled by avg_pt_rad
                             self.FillHists(label, sj, h[f"{xx}_wwradpt"], rad_pt,
-                                           hist_ptRL=h[f"{xx}_ptRL_wwradpt"], avg_pt=avg_pt_rad_eff)
+                                           hist_ptRL=h[f"{xx}_ptRL_wwradpt"], avg_pt=avg_pt_rad_eff, jet_w=jet_w)
 
                         # AxB
                         self.FillHists("AxB", subjet_a, h["AB_wwjetpt"], jet.perp(),
-                                       hist_ptRL=h["AB_ptRL_wwjetpt"], avg_pt=avg_jet_pt, sj_B=subjet_b)
+                                       hist_ptRL=h["AB_ptRL_wwjetpt"], avg_pt=avg_jet_pt, sj_B=subjet_b, jet_w=jet_w)
                         self.FillHists("AxB", subjet_a, h["AB_wwradpt"], rad_pt,
-                                       hist_ptRL=h["AB_ptRL_wwradpt"], avg_pt=avg_pt_rad_eff, sj_B=subjet_b)
+                                       hist_ptRL=h["AB_ptRL_wwradpt"], avg_pt=avg_pt_rad_eff, sj_B=subjet_b, jet_w=jet_w)
 
             # ---- Post-processing: normalize, C_AB, write ----
             for cut_mode, cut_value in self.cut_configs:
@@ -566,6 +587,7 @@ class MyAnalysis:
                         "gen": self.gen, "target_jetpt": target_jetpt,
                         "partontype": partontype, "cut_mode": cut_mode, "cut_value": cut_value,
                         "num_jets": num_jets[key], "num_jets_passed_cut": npass,
+                        "mc_weighted": bool(has_mc_weight),
                         "avg_pt_rad": apr,
                         "totals": {
                             "sum_n_A": int(sum(r["n_A"] for r in recs)),

@@ -14,6 +14,19 @@
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldBayes.h>
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldResponse.h>
 
+// Create the parent directory of `path` (recursively) if it does not yet exist
+static bool ensureParentDir(const TString& path) {
+    TString dir = gSystem->GetDirName(path);
+    if (dir.IsNull() || !gSystem->AccessPathName(dir)) return true;   // AccessPathName returns false if it exists
+    if (gSystem->mkdir(dir, true) != 0) {
+        std::cerr << "Error: cannot create directory " << dir << std::endl;
+        return false;
+    }
+    std::cout << "Created directory " << dir << std::endl;
+    return true;
+}
+
+
 // ---------------------------------------------------------------------------
 // RL rebinning helpers
 // ---------------------------------------------------------------------------
@@ -172,6 +185,7 @@ void unfold(int rebinRL=1, int iter=5,
     TFile* f = new TFile(rm_file);
 
     // Create output file ONCE, outside the loop
+    if (!ensureParentDir(outname)) return;
     TFile* fout = new TFile(outname, "RECREATE");
 
     // Error treatment for unfolding

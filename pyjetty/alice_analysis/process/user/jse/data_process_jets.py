@@ -22,6 +22,7 @@
 '''
 
 import math
+import os
 import numpy as np
 import pandas as pd
 import array
@@ -31,6 +32,8 @@ import ecorrel
 import ROOT
 import argparse
 from collections import defaultdict
+
+from run_polarity import bfield_sign   # field polarity per run (dphi* pair cut)
 
 ROOT.gROOT.SetBatch(True)
 ROOT.TH1.SetDefaultSumw2()
@@ -43,6 +46,8 @@ class DataAnalysis:
         self.jet_def_antikt = fj.JetDefinition(fj.antikt_algorithm, self.jet_R)
         self.jet_def_ca = fj.JetDefinition(fj.cambridge_algorithm, 1.0)
         self.trk_thrd = 1
+        # track-pair efficiency systematic, set via --pair-dphi-cut / --pair-deta-cut.
+        # ecorrel treats any value <= -1 as "off".
         self.dphi_cut = -9999
         self.deta_cut = -9999
         # Jet-pt slices (lower edges); each pair = [low, high) in GeV.
@@ -157,6 +162,15 @@ class DataAnalysis:
         E = np.sqrt((c_pt*np.cosh(c_eta))**2 + mpion**2) #np.sqrt(px**2 + py**2 + pz**2)
         pj_particles = [fj.PseudoJet(float(px[k]), float(py[k]), float(pz[k]), float(E[k]))
                         for k in range(len(c_pt))]
+        # attach the track charge and the field polarity of the run to each
+        # particle (survives reclustering); ecorrel reads them for the dphi* pair cut
+        if 'c_charge' in jet_constituents.columns:
+            bsign = 1
+            if self.dphi_cut > -1:   # polarity only matters for the dphi* cut
+                bsign = bfield_sign(jet_constituents['run_number'].iloc[0])
+            for pj, q in zip(pj_particles, jet_constituents['c_charge']):
+                if not pd.isna(q):
+                    ecorrel.set_charge(pj, int(q), bsign)
         cs = fj.ClusterSequence(pj_particles, self.jet_def_antikt)
         jets = fj.sorted_by_pt(cs.inclusive_jets())
         if not jets:
@@ -180,7 +194,8 @@ class DataAnalysis:
         return c_select
 
     def compute_correlator(self, sj_A, weight, sj_B=None):
-        """Compute the 2-point correlator once; returns a list of (RL, weight)."""
+        """Compute the 2-point correlator once; returns a list of (RL, weight).
+        self.dphi_cut / self.deta_cut are applied by ecorrel (<= -1 = off)."""
         c_select = self.select_constituents(sj_A)
         if sj_B is not None:
             c_select_B = self.select_constituents(sj_B)
@@ -622,8 +637,31 @@ if __name__ == "__main__":
     parser.add_argument("--corr-rootfile", default="", help="Corresponding input root file for the parquet file") # bc the parquet file only stores jets, not total number of events
     
 
+    parser.add_argument("--pair-deta-cut", type=float, default=None,
+                        help="track-pair efficiency systematic: reject EEC pairs with "
+                             "|delta eta| < this value (e.g. 0.008). Off by default.")
+    parser.add_argument("--pair-dphi-cut", type=float, default=None,
+                        help="track-pair efficiency systematic: reject EEC pairs with "
+                             "|delta phi*| < this value (e.g. 0.01), as computed by ecorrel. "
+                             "Off by default. With both cuts on, a pair is rejected only if it is inside BOTH windows "
+                             "(|deta| < deta cut AND |dphi*| < dphi cut).")
+
     args = parser.parse_args()
-    DataAnalysis().run(args.infile, args.outfile,
+    analysis = DataAnalysis()
+    # output name gets e.g. _pairdphi0p01_pairdeta0p008 when cuts are on
+    pair_tags = []
+    if args.pair_dphi_cut is not None:
+        analysis.dphi_cut = args.pair_dphi_cut
+        pair_tags.append(f"pairdphi{args.pair_dphi_cut:g}".replace(".", "p"))
+    if args.pair_deta_cut is not None:
+        analysis.deta_cut = args.pair_deta_cut
+        pair_tags.append(f"pairdeta{args.pair_deta_cut:g}".replace(".", "p"))
+    if pair_tags:
+        base, ext = os.path.splitext(args.outfile)
+        args.outfile = f"{base}_{'_'.join(pair_tags)}{ext or '.root'}"
+        print(f"Pair-efficiency systematic: dphi_cut={args.pair_dphi_cut}, "
+              f"deta_cut={args.pair_deta_cut}; output -> {args.outfile}")
+    analysis.run(args.infile, args.outfile,
                        zcuts=args.zcuts,
                        use_maxkt=not args.no_maxkt,
                        unweighted=args.add_noweight, # this parameter not used, no weight included by default

@@ -4,6 +4,10 @@ import os
 import gc
 import shutil
 
+'''
+This is more of an informational file.
+'''
+
 # python3 -u hadd_manual_rms_forunfolding.py \
 #     --dir /global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms/58919321 \
 #     --batch-size 20 --group-budget-mb 500 --resume --mem-limit-mb 6000

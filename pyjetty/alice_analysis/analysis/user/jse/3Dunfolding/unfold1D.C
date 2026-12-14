@@ -10,6 +10,19 @@
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldBayes.h>
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldResponse.h>
 
+// Create the parent directory of `path` (recursively) if it does not yet exist
+static bool ensureParentDir(const TString& path) {
+    TString dir = gSystem->GetDirName(path);
+    if (dir.IsNull() || !gSystem->AccessPathName(dir)) return true;   // AccessPathName returns false if it exists
+    if (gSystem->mkdir(dir, true) != 0) {
+        std::cerr << "Error: cannot create directory " << dir << std::endl;
+        return false;
+    }
+    std::cout << "Created directory " << dir << std::endl;
+    return true;
+}
+
+
 // usage
 // FULLSIM / DATA
 // root -q "unfold1D.C(\"/global/cfs/cdirs/alice/kdevero/pp_fullsim_enc/26200088/merged.root\", \"/global/cfs/cdirs/alice/kdevero/pp_enc/25886413/merged.root\", \"unfolded_1D.root\", 5, false)"
@@ -79,6 +92,7 @@ void unfold1D(const TString& rm_file="/global/cfs/cdirs/alice/alicepro/hiccup/rs
     // h1_raw->Divide(efficiency);
 
     // Create output file
+    if (!ensureParentDir(outfile)) return;
     TFile* fout = new TFile(outfile, "RECREATE");
 
     for (int i = 1; i <= iter; ++i) {

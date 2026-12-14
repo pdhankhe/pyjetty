@@ -5,7 +5,7 @@
 #SBATCH --account=alice
 #SBATCH --qos=shared
 #SBATCH --constraint=cpu
-#SBATCH --time=5:00:00
+#SBATCH --time=8:00:00
 #SBATCH --array=1-4500
 #SBATCH --exclude=nid004104,nid004160,nid004149
 #SBATCH --output=/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/herwig/slurm-%A_%a.out
@@ -80,6 +80,7 @@ echo "hepmc file kept (compressed); log file removed"
 
 # Now extract just the jets
 NEW_OUTPUT_DIR="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_gen/$SLURM_ARRAY_JOB_ID/${CURRENT_PT}gev/$CORE_IN_BIN"
+mkdir -p ${NEW_OUTPUT_DIR}
 cd $NEW_OUTPUT_DIR
 JETS_SCRIPT=/global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/process/user/jse/herwig_make_jets.py
 INPUT_FILE=${NEW_OUTPUT_DIR}/AnalysisResultsGen.root
@@ -87,6 +88,17 @@ CONFIG=/global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis
 EVNUM_START=$(( NEVENTS_PER_FILE * (CORE_IN_BIN - 1) ))
 echo "running jets script: $JETS_SCRIPT -i $INPUT_FILE -c $CONFIG --output-dir $NEW_OUTPUT_DIR --ev-num-base $EVNUM_START"
 python $JETS_SCRIPT -i $INPUT_FILE -c $CONFIG --output-dir $NEW_OUTPUT_DIR --ev-num-base $EVNUM_START
+
+
+# Now make the fast simulation detector level jets 
+NEW_FASTSIM_OUTPUT_DIR="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_fastsim/$SLURM_ARRAY_JOB_ID/${CURRENT_PT}gev/$CORE_IN_BIN"
+mkdir -p ${NEW_FASTSIM_OUTPUT_DIR}
+cd /global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/process/user/fastsim
+# eff_smear_run3.py = unmodified eff_smear.py flow with Run 3 (LHC26c5) efficiency
+# and pT resolution (run3_fastsim_params_LHC26c5.root, from make_run3_fastsim_params.py).
+# --ENC stores ParticleMCIndex (track -> generator particle), needed by fastsim_make_rms.py
+python eff_smear_run3.py -i $INPUT_FILE -o $NEW_FASTSIM_OUTPUT_DIR --seed $SEED --ENC
+
 
 # Move stdout to appropriate folder
 cd /global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_gen/${SLURM_ARRAY_JOB_ID}/ #before was hepmc

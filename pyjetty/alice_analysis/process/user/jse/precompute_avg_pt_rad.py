@@ -22,6 +22,9 @@ import argparse
 import os
 import json
 
+# Herwig production to read; keep in step with process_jets_jse.py
+HERWIG_JOBID = "55293842"
+
 
 class AvgPtRadCalculator:
     def __init__(self, gen, narrow=False):
@@ -87,7 +90,7 @@ class AvgPtRadCalculator:
         elif self.gen == "herwig":
             base = (
                 f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/"
-                f"generation/blianggi/herwiggen/tree_gen/55293842/{target_jetpt}gev"
+                f"generation/blianggi/herwiggen/tree_gen/{HERWIG_JOBID}/{target_jetpt}gev"
             )
         else:
             raise ValueError(f"Unknown gen: {self.gen}")
@@ -113,15 +116,22 @@ class AvgPtRadCalculator:
             return None
 
         df = pd.read_parquet(path)
-        grouped_jets = df.groupby(['event_id', 'jet_id'])
+        # Exclusive pT-hat bins (see combine_and_filter_parquet_files.py):
+        # group by pthat_bin too (event_id/jet_id restart per bin) and weight
+        # each jet by mc_weight. Without these columns: unweighted, as before.
+        has_pthat_bin = 'pthat_bin' in df.columns
+        has_mc_weight = 'mc_weight' in df.columns
+        group_cols = (['pthat_bin'] if has_pthat_bin else []) + ['event_id', 'jet_id']
+        grouped_jets = df.groupby(group_cols)
 
-        # accumulators: sums[cut_tag][partontype] = [sum_rad_pt, n]
+        # accumulators: sums[cut_tag][partontype] = [sum_w*rad_pt, sum_w, n]
         sums = {}
         for cut_mode, cut_value in self.cut_configs:
             cut_tag = self.format_cut_tag(cut_mode, cut_value)
-            sums[cut_tag] = {pt: [0.0, 0] for pt in self.partontypes}
+            sums[cut_tag] = {pt: [0.0, 0.0, 0] for pt in self.partontypes}
 
-        for (event_idx, jet_id), jet_constituents in grouped_jets:
+        for group_key, jet_constituents in grouped_jets:
+            w = float(jet_constituents['mc_weight'].values[0]) if has_mc_weight else 1.0
             jet_parton_pid = jet_constituents['parton_pid'].values[0]
             jet_true_type = self.get_parton_type(jet_parton_pid)
 
@@ -153,14 +163,16 @@ class AvgPtRadCalculator:
                 # Fill for every partontype this jet qualifies for
                 for pt in self.partontypes:
                     if pt == "inclusive" or jet_true_type == pt:
-                        sums[cut_tag][pt][0] += rad_pt
-                        sums[cut_tag][pt][1] += 1
+                        sums[cut_tag][pt][0] += w * rad_pt
+                        sums[cut_tag][pt][1] += w
+                        sums[cut_tag][pt][2] += 1
 
         # build flattened results: "<partontype>_<cut_tag>"
         results = {}
         for cut_tag, per_parton in sums.items():
-            for pt, (s, n) in per_parton.items():
-                avg = s / n if n > 0 else None
+            for pt, (s, sw, n) in per_parton.items():
+                avg = s / sw if sw > 0 else None
+                # n_jets: unweighted number of jets (statistics)
                 results[f"{pt}_{cut_tag}"] = {"avg_pt_rad": avg, "n_jets": n}
         return results
 

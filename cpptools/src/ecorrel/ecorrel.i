@@ -9,4 +9,11 @@
 	#include "ecorrel.hh"
 %}
 
-%include "ecorrel.hh" 
+// turn C++ exceptions (e.g. charge/particle size mismatch) into Python RuntimeError instead of aborting
+%include "exception.i"
+%exception {
+	try { $action }
+	catch (const std::exception &e) { SWIG_exception(SWIG_RuntimeError, e.what()); }
+}
+
+%include "ecorrel.hh"

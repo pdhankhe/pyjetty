@@ -96,6 +96,79 @@ namespace EnergyCorrelators
         return _v;
     }
 
+    void set_charge(fastjet::PseudoJet &p, const int q, const int bfield_sign)
+    {
+        if (bfield_sign != 1 && bfield_sign != -1)
+        {
+            throw std::invalid_argument("ecorrel::set_charge(): bfield_sign must be +1 or -1");
+        }
+        p.set_user_info(new ChargeInfo(q, bfield_sign)); // fastjet takes ownership (shared pointer)
+    }
+
+    int bfield_sign(const fastjet::PseudoJet &p)
+    {
+        if (!has_charge(p))
+        {
+            throw std::runtime_error("ecorrel::bfield_sign(): no charge set on this PseudoJet (use set_charge)");
+        }
+        return p.user_info<ChargeInfo>().bfield_sign();
+    }
+
+    bool has_charge(const fastjet::PseudoJet &p)
+    {
+        return p.has_user_info<ChargeInfo>();
+    }
+
+    int charge(const fastjet::PseudoJet &p)
+    {
+        if (!has_charge(p))
+        {
+            throw std::runtime_error("ecorrel::charge(): no charge set on this PseudoJet (use set_charge)");
+        }
+        return p.user_info<ChargeInfo>().q();
+    }
+
+    // Pair-level track-merging cut used by the CorrelatorBuilder constructors.
+    // Returns true if the pair should be REJECTED, i.e. it lies inside the
+    // |deta| < deta_cut AND |dphi*| < dphi_cut window (if only one of the cuts
+    // is on, only that one is applied; cut values <= -1 mean "off").
+    // dphi* uses the charges and field polarity stored on the particles
+    // (set_charge); if either particle has no charge, it falls back to the old
+    // dummy q1 = q2 = +1, |dphi|, positive field.
+    // dphi* depends only on q * Bz, so the field sign is applied by passing
+    // q * bfield_sign to ApplyDeltaPhiRejection (which uses Bz = +5 kG).
+    static bool reject_pair(CorrelatorBuilder &cb, const fastjet::PseudoJet &p1, const fastjet::PseudoJet &p2, const double dphi_cut, const double deta_cut)
+    {
+        const bool _use_dphi = dphi_cut > -1;
+        const bool _use_deta = deta_cut > -1;
+        if (!_use_dphi && !_use_deta)
+            return false;
+        bool _in_dphi = true;
+        bool _in_deta = true;
+        if (_use_dphi)
+        {
+            double _phi12 = 0;
+            int _q1 = 1;
+            int _q2 = 1;
+            if (has_charge(p1) && has_charge(p2))
+            {
+                _q1 = charge(p1) * bfield_sign(p1);
+                _q2 = charge(p2) * bfield_sign(p2);
+                _phi12 = p2.delta_phi_to(p1); // signed phi1 - phi2 in [-pi, pi] (delta_phi_to returns other.phi - this.phi)
+            }
+            else
+            {
+                _phi12 = fabs(p1.delta_phi_to(p2)); // old behaviour (no charge info)
+            }
+            _in_dphi = !cb.ApplyDeltaPhiRejection(dphi_cut, _q1, _q2, p1.pt(), p2.pt(), _phi12);
+        }
+        if (_use_deta)
+        {
+            _in_deta = !cb.ApplyDeltaEtaRejection(deta_cut, p1.eta() - p2.eta());
+        }
+        return _in_dphi && _in_deta;
+    }
+
     CorrelatorBuilder::CorrelatorBuilder()
     : fec()
     , fncmax(0)
@@ -124,24 +197,12 @@ namespace EnergyCorrelators
         {
             for (size_t j = 0; j < parts.size(); j++)
             {
-                double _phi12 = fabs(parts[i].delta_phi_to(parts[j])); // expecting delta_phi_to() to return values in [-pi, pi]
-                double _eta12 = parts[i].eta() - parts[j].eta();
-                if (dphi_cut > -1)
-                { // if dphi_cut is on, apply it to pairs
-                    double _pt1 = parts[i].pt();
-                    double _pt2 = parts[j].pt();
-                    int _q1 = 1; // FIX ME: just dummy (no charge info available yet in data and full sim)
-                    int _q2 = 1;
-                    if ( !ApplyDeltaPhiRejection(dphi_cut, _q1, _q2, _pt1, _pt2, _phi12) ) continue;
-                }
-                if (deta_cut > -1)
-                { // if deta_cut is on, apply it to pairs
-                    if ( !ApplyDeltaEtaRejection(deta_cut, _eta12) ) continue;
-                }
+                // track-merging cut: reject if |deta| < deta_cut AND |dphi*| < dphi_cut (charges from set_charge)
+                if ( reject_pair(*this, parts[i], parts[j], dphi_cut, deta_cut) ) continue;
                 // double _d12 = parts[i].delta_R(parts[j]);
                 double _d12 = std::sqrt(std::pow(parts[i].delta_phi_to(parts[j]),2) + std::pow(parts[i].eta() - parts[j].eta(), 2));
-		
-		
+
+
 		double _w2 = 0;
 	
 		// for dmeson the weight is calculated as mT = sqrt(m*m+pT*pT)
@@ -230,20 +291,8 @@ namespace EnergyCorrelators
         {
             for (size_t j = 0; j < parts_B.size(); j++)
             {
-                double _phi12 = fabs(parts_A[i].delta_phi_to(parts_B[j])); // expecting delta_phi_to() to return values in [-pi, pi]
-                double _eta12 = parts_A[i].eta() - parts_B[j].eta();
-                if (dphi_cut > -1)
-                { // if dphi_cut is on, apply it to pairs
-                    double _pt1 = parts_A[i].pt();
-                    double _pt2 = parts_B[j].pt();
-                    int _q1 = 1; // FIX ME: just dummy (no charge info available yet in data and full sim)
-                    int _q2 = 1;
-                    if ( !ApplyDeltaPhiRejection(dphi_cut, _q1, _q2, _pt1, _pt2, _phi12) ) continue;
-                }
-                if (deta_cut > -1)
-                { // if deta_cut is on, apply it to pairs
-                    if ( !ApplyDeltaEtaRejection(deta_cut, _eta12) ) continue;
-                }
+                // track-merging cut: reject if |deta| < deta_cut AND |dphi*| < dphi_cut (charges from set_charge)
+                if ( reject_pair(*this, parts_A[i], parts_B[j], dphi_cut, deta_cut) ) continue;
                 // double _d12 = parts_A[i].delta_R(parts_B[j]);
                 double _d12 = std::sqrt(std::pow(parts_A[i].delta_phi_to(parts_B[j]),2) + std::pow(parts_A[i].eta() - parts_B[j].eta(), 2));
 		
@@ -536,8 +585,11 @@ namespace EnergyCorrelators
 
     bool CorrelatorBuilder::ApplyDeltaPhiRejection(const double dphi_cut, const double q1, const double q2, const double pt1, const double pt2, const double phi12)
     {
-        double R = 1.1; // reference radius for TPC
-        double Bz = 0.5;
+        // phi* = phi + q*asin(-0.3*B[T]*R[m]/(2 pT)) = phi + q*asin(-0.015*B[kG]*R[m]/pT)
+        // (same convention as ALICE O2 femto code). The field sign (polarity of
+        // the run) enters through q1/q2 = charge * bfield_sign, see reject_pair().
+        double R = 1.1; // reference radius for TPC [m]
+        double Bz = 5.0; // magnitude of the ALICE solenoid field in kG (= 0.5 T)
         double phi_star = phi12 + q1*asin(-0.015*Bz*R/pt1) - q2*asin(-0.015*Bz*R/pt2);
         if ( fabs(phi_star)<dphi_cut ) return false;  
         return true;

@@ -9,6 +9,11 @@ import argparse
 
 # --- Selection bits ---
 SEL8_BIT = 0
+# track_sel bits follow O2Physics PWGJE JTrackSel (JetDerivedDataUtilities.h, https://github.com/AliceO2Group/O2Physics/blob/master/PWGJE/Core/JetDerivedDataUtilities.h#L684):
+#   bit 0 = trackSign   (set if track.sign() == +1, clear if -1)  -> this is the CHARGE
+#   bit 1 = globalTrack (isGlobalTrackWoPtEta)
+#   bit 2 = qualityTrack, bit 3 = qualityTrackWDCA, bit 4 = hybridTrack, bit 5 = notBadMcTrack
+TRACK_SIGN_BIT = 0
 GLOBAL_TRACK_BIT = 1
 
 # --- Kinematic cuts ---
@@ -20,6 +25,12 @@ MAX_TRACK_PT = 100.0  # GeV/c; jets with a constituent above this are rejected
 JET_R       = 0.4
 JET_PT_MIN  = 8.0                # GeV/c, minimum jet pt to save
 JET_ETA_MAX = ETA_MAX - JET_R    # fiducial acceptance: |eta_jet| < 0.5
+
+
+def charge_from_tracksel(track_sel):
+    """Track charge (+1/-1) from the JE trackSign bit (bit 0) of track_sel.
+    Works on numpy and (jagged) awkward arrays."""
+    return ((track_sel & (1 << TRACK_SIGN_BIT)) != 0) * 2 - 1
 
 # --- RCT (Run Condition Table) flag definitions ---
 rctdict = {
@@ -95,11 +106,14 @@ def process(infile, outfile, jet_pt_min=JET_PT_MIN):
     rec_c_pt       = []
     rec_c_eta      = []
     rec_c_phi      = []
+    rec_c_charge   = []   # +1 / -1, from the trackSign bit (bit 0) of track_sel
+
+    branches = ["run_number", "multiplicity", "centrality",
+                "event_sel", "rct", "track_pt", "track_eta", "track_phi", "track_sel"]
 
     for batch in uproot.iterate(
         f"{infile}:eventTree",
-        ["run_number", "multiplicity", "centrality",
-         "event_sel", "rct", "track_pt", "track_eta", "track_phi", "track_sel"],
+        branches,
         step_size="200 MB",
         library="ak",
     ):
@@ -135,6 +149,7 @@ def process(infile, outfile, jet_pt_min=JET_PT_MIN):
         sel_pt  = b["track_pt"][tm]
         sel_eta = b["track_eta"][tm]
         sel_phi = b["track_phi"][tm]
+        sel_q   = charge_from_tracksel(b["track_sel"][tm])
 
         n_tracks_sel += int(ak.sum(ak.num(sel_pt)))
 
@@ -148,6 +163,7 @@ def process(infile, outfile, jet_pt_min=JET_PT_MIN):
             ev_pt  = ak.to_numpy(sel_pt[iev])
             ev_eta = ak.to_numpy(sel_eta[iev])
             ev_phi = ak.to_numpy(sel_phi[iev])
+            ev_q   = ak.to_numpy(sel_q[iev])
 
             if len(ev_pt) == 0:
                 continue
@@ -159,10 +175,11 @@ def process(infile, outfile, jet_pt_min=JET_PT_MIN):
             pz = ev_pt * np.sinh(ev_eta)
             E  = np.sqrt((ev_pt*np.cosh(ev_eta))**2 + mpion**2) #np.sqrt(px**2 + py**2 + pz**2)
 
-            pj_particles = [
-                fj.PseudoJet(float(px[i]), float(py[i]), float(pz[i]), float(E[i]))
-                for i in range(len(ev_pt))
-            ]
+            pj_particles = []
+            for i in range(len(ev_pt)):
+                pj = fj.PseudoJet(float(px[i]), float(py[i]), float(pz[i]), float(E[i]))
+                pj.set_user_index(i)   # track index, to look up per-track info (charge)
+                pj_particles.append(pj)
 
             cluster = fj.ClusterSequence(pj_particles, jetdef)
             jets = fj.sorted_by_pt(cluster.inclusive_jets(jet_pt_min))
@@ -189,6 +206,7 @@ def process(infile, outfile, jet_pt_min=JET_PT_MIN):
                     rec_c_pt.append(float(c.pt()))
                     rec_c_eta.append(float(c.eta()))
                     rec_c_phi.append(float(c.phi()))
+                    rec_c_charge.append(int(ev_q[c.user_index()]))
 
                 global_jet_id += 1
                 n_jets_sel += 1
@@ -204,6 +222,7 @@ def process(infile, outfile, jet_pt_min=JET_PT_MIN):
         "c_pt":       rec_c_pt,
         "c_eta":      rec_c_eta,
         "c_phi":      rec_c_phi,
+        "c_charge":   pd.array(rec_c_charge, dtype="Int8"),   # +1 / -1 (nullable dtype kept for schema compatibility)
     })
 
     df.to_parquet(outfile, engine="pyarrow", index=False)

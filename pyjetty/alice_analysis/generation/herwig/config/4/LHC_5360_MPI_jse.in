@@ -26,8 +26,10 @@ insert SubProcess:MatrixElements[0] MEQCD2to2
 ##################################################
 
 # Cut directly on jet pt
-set /Herwig/Cuts/JetKtCut:MinKT 400.*GeV
-#set /Herwig/Cuts/JetKtCut:MaxKT 21.*GeV
+# pT-hat bin 4: jet-pT label 60 GeV, MinKT = 0.8 x 60 GeV
+set /Herwig/Cuts/JetKtCut:MinKT 48.*GeV
+# exclusive pT-hat bins: MaxKT = next bin's MinKT
+set /Herwig/Cuts/JetKtCut:MaxKT 64.*GeV
 
 # Or, cut on Q^2?
 #set /Herwig/Cuts/Cuts:MHatMin 100.*GeV
@@ -57,5 +59,5 @@ set /Herwig/Analysis/HepMC:PrintEvent 2000000
 ##################################################
 # Save run for later usage with 'Herwig run'
 ##################################################
-set /Herwig/Generators/EventGenerator:PrintEvent 20000000
+set /Herwig/Generators/EventGenerator:PrintEvent 2000000
 saverun LHC_5360_MPI_jse /Herwig/Generators/EventGenerator

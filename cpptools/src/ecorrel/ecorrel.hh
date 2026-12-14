@@ -54,6 +54,35 @@ namespace EnergyCorrelators
 
 	std::vector<fastjet::PseudoJet> constituents_as_vector(const fastjet::PseudoJet &jet);
 
+	// ---- track charge stored on the particle itself ----
+	// The charge is attached to the PseudoJet as fastjet user info, so it is kept
+	// when the particle is copied, clustered/reclustered or put in a vector.
+	// Together with the charge we store the sign of the solenoid field (L3
+	// polarity) of the run the particle comes from (+1 / -1): the dphi* cut
+	// depends on q * Bz, so it is needed to know which pairs bend towards
+	// each other.
+	// In C++:   if (p.has_user_info<ChargeInfo>()) q = p.user_info<ChargeInfo>().q();
+	// In Python: ecorrel.set_charge(pj, q, bfield_sign); ecorrel.has_charge(pj);
+	//            ecorrel.charge(pj); ecorrel.bfield_sign(pj)
+	// Note: a PseudoJet has a single user-info slot, so set_charge replaces any
+	// other user info (e.g. set_python_info) on that particle.
+#ifndef SWIG
+	class ChargeInfo : public fastjet::PseudoJet::UserInfoBase
+	{
+		public:
+			ChargeInfo(int q, int bsign = 1) : fq(q), fbsign(bsign) {;}
+			int q() const { return fq; }
+			int bfield_sign() const { return fbsign; }
+		private:
+			int fq;
+			int fbsign;
+	};
+#endif
+	void set_charge(fastjet::PseudoJet &p, const int q, const int bfield_sign = 1);
+	bool has_charge(const fastjet::PseudoJet &p);
+	int charge(const fastjet::PseudoJet &p); // throws if the particle has no charge set
+	int bfield_sign(const fastjet::PseudoJet &p); // throws if the particle has no charge set
+
 	std::vector<fastjet::PseudoJet> merge_signal_background_pjvectors(const std::vector<fastjet::PseudoJet> &signal, 
 																	  const std::vector<fastjet::PseudoJet> &background,
 																	  const double pTcut,

@@ -26,8 +26,10 @@ insert SubProcess:MatrixElements[0] MEQCD2to2
 ##################################################
 
 # Cut directly on jet pt
-set /Herwig/Cuts/JetKtCut:MinKT 80.*GeV
-#set /Herwig/Cuts/JetKtCut:MaxKT 12.*GeV
+# pT-hat bin 2: jet-pT label 20 GeV, MinKT = 0.8 x 20 GeV
+set /Herwig/Cuts/JetKtCut:MinKT 16.*GeV
+# exclusive pT-hat bins: MaxKT = next bin's MinKT
+set /Herwig/Cuts/JetKtCut:MaxKT 32.*GeV
 
 # Or, cut on Q^2?
 #set /Herwig/Cuts/Cuts:MHatMin 100.*GeV

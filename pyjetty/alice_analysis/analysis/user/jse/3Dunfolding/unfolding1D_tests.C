@@ -13,6 +13,19 @@
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldBayes.h>
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldResponse.h>
 
+// Create the parent directory of `path` (recursively) if it does not yet exist
+static bool ensureParentDir(const TString& path) {
+    TString dir = gSystem->GetDirName(path);
+    if (dir.IsNull() || !gSystem->AccessPathName(dir)) return true;   // AccessPathName returns false if it exists
+    if (gSystem->mkdir(dir, true) != 0) {
+        std::cerr << "Error: cannot create directory " << dir << std::endl;
+        return false;
+    }
+    std::cout << "Created directory " << dir << std::endl;
+    return true;
+}
+
+
 // Inspired from: https://github.com/ezradlesser/pyjetty/blob/09e41284e6bd7f289e457875d9e15224eaa34dc2/pyjetty/alice_analysis/analysis/user/substructure/roounfold_obs.py#L1233
 
 // USAGE
@@ -408,6 +421,7 @@ std::vector<TH1*> trivial_closure_test(TH1D * rec, TH1D *gen, RooUnfoldResponse*
 
     // Create temp output file
     const TString& temp_outfile="/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/trivial_unfolding_temp.root";
+    ensureParentDir(temp_outfile);
     TFile* fout_temp = new TFile(temp_outfile, "RECREATE");
 
     // Clone to avoid modifying the original reference histogram in-place
@@ -709,6 +723,7 @@ void unfolding1D_tests(const TString& rm_file="/global/cfs/cdirs/alice/alicepro/
 
 
     // ======================= Output =======================
+    if (!ensureParentDir(outfile)) return;
     TFile* fout = new TFile(outfile, "RECREATE");
     fout->cd();
     h1_raw->Write();

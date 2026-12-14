@@ -15,6 +15,19 @@
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldBayes.h>
 #include </global/cfs/cdirs/alice/blianggi/mypyjetty/heppy/external/roounfold/roounfold-current/include/RooUnfoldResponse.h>
 
+// Create the parent directory of `path` (recursively) if it does not yet exist
+static bool ensureParentDir(const TString& path) {
+    TString dir = gSystem->GetDirName(path);
+    if (dir.IsNull() || !gSystem->AccessPathName(dir)) return true;   // AccessPathName returns false if it exists
+    if (gSystem->mkdir(dir, true) != 0) {
+        std::cerr << "Error: cannot create directory " << dir << std::endl;
+        return false;
+    }
+    std::cout << "Created directory " << dir << std::endl;
+    return true;
+}
+
+
 // Inspired from: https://github.com/ezradlesser/pyjetty/blob/09e41284e6bd7f289e457875d9e15224eaa34dc2/pyjetty/alice_analysis/analysis/user/substructure/roounfold_obs.py#L1233
 
 // USAGE
@@ -881,7 +894,8 @@ void unfolding_tests(const TString& objs_in = "AA", int rebinRL = 1,
                      const TString& outdir = "/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/",
                      const TString& rm_file = "/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms/60403841/response_groomed_forunfolding_merged.root",
                      const TString& data_file = "/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/data/60320414/AnalysisResultsMerged_groomedbins.root",
-                     const TString& unfolded_file = "/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/unfolded.root") { 
+                     const TString& unfolded_file = "/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/unfolded.root",
+                     const TString& tag = "") {   // optional label (e.g. "trkeff_s1") appended to the auto-built output name
 
     gROOT->SetBatch(true);
     TH1::SetDefaultSumw2(true);
@@ -905,9 +919,11 @@ void unfolding_tests(const TString& objs_in = "AA", int rebinRL = 1,
     if (objects.empty()) { std::cerr << "Error: no objects given" << std::endl; return; }
 
     if (outfile.IsNull()) {
-        TString tag;
-        for (const auto& o : objects) tag += (tag.IsNull() ? "" : "_") + o;
-        outfile = outdir + "unfolded_tests_" + tag + ".root";
+        // e.g. outdir/unfolded_tests_AA.root, or with tag="trkeff_s1": outdir/unfolded_tests_AA_trkeff_s1.root
+        TString objtag;
+        for (const auto& o : objects) objtag += (objtag.IsNull() ? "" : "_") + o;
+        if (!tag.IsNull()) objtag += "_" + tag;
+        outfile = outdir + "unfolded_tests_" + objtag + ".root";
     }
     // If rebinning is applied, tag the output filename with the rebin factor
     // (inserted before the extension, e.g. unfolded_tests_AA.root -> unfolded_tests_AA_rebinRL2.root),
@@ -943,6 +959,7 @@ void unfolding_tests(const TString& objs_in = "AA", int rebinRL = 1,
     }
 
     // ======================= Output =======================
+    if (!ensureParentDir(outfile)) return;
     TFile* fout = TFile::Open(outfile, "RECREATE");
     if (!fout || fout->IsZombie()) { std::cerr << "Error: cannot create " << outfile << std::endl; return; }
     TDirectory* dir_refold  = fout->mkdir("refolding_closure");

@@ -10,6 +10,7 @@ Dependencies:
 """
 
 import argparse
+import os
 import numpy as np
 import uproot
 import awkward as ak
@@ -17,6 +18,8 @@ import fastjet
 import ROOT
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from run_polarity import run_number_from_path
 
 ROOT.gROOT.SetBatch(True)
 ROOT.TH1.SetDefaultSumw2()
@@ -34,13 +37,68 @@ HIGH_TRACK_PT = 100.0              # remove det jets containing a track above th
 
 PION_MASS = 0.13957                # assumed constituent mass
 
+# ---------------------------------------------------------------------------
+# Systematic variations
+# ---------------------------------------------------------------------------
+# "trkeff": random track rejection with a pT-dependent cutoff probability.
+# A track is rejected if u < p_rej(pt), u ~ U(0,1). Probabilities are the
+# tracking efficiency uncertainties in each pT bin (GeV).
+TRKEFF_PT_EDGES = np.array([0.15, 1.6, 2.5, 10.0, 20.0, 25.0, 30.0, 40.0,
+                            50.0, 70.0, 100.0])
+TRKEFF_REJ_PROB = np.array([0.015, 0.02, 0.015, 0.02, 0.025, 0.03, 0.04,
+                            0.055, 0.12, 0.145])
+
+VARIATIONS = ["base", "trkeff"]
+
+
+def track_syst_keep_mask(pt, variation, rng):
+    """Return a boolean keep-mask for detector tracks under a systematic
+    variation. 'base' keeps everything; 'trkeff' randomly rejects tracks
+    with pT-dependent probability TRKEFF_REJ_PROB."""
+    if variation == "base":
+        return np.ones(len(pt), dtype=bool)
+    if variation == "trkeff":
+        idx = np.digitize(pt, TRKEFF_PT_EDGES) - 1
+        # tracks below 0.15 GeV are already cut by the selection mask;
+        # tracks above 100 GeV use the last bin's probability
+        idx = np.clip(idx, 0, len(TRKEFF_REJ_PROB) - 1)
+        return rng.random(len(pt)) >= TRKEFF_REJ_PROB[idx]
+    raise ValueError(f"unknown variation: {variation}")
+
+
+# ---------------------------------------------------------------------------
+# Charge from PDG code
+# ---------------------------------------------------------------------------
+_PDG_DB = ROOT.TDatabasePDG.Instance()
+_PDG_CHARGE_CACHE = {}
+
+
+def pdg_to_charge(pdg):
+    """Electric charge (units of e) for a PDG code, or None if unknown.
+    Detector tracks take the charge of their MC-matched generator particle
+    (charge mis-identification is neglected)."""
+    pdg = int(pdg)
+    if pdg in _PDG_CHARGE_CACHE:
+        return _PDG_CHARGE_CACHE[pdg]
+    q = None
+    part = _PDG_DB.GetParticle(pdg) if pdg != 0 else None
+    if part:
+        q = int(round(part.Charge() / 3.0))      # TDatabasePDG stores charge in |e|/3
+    elif abs(pdg) >= 1000000000:
+        # nucleus code 10LZZZAAAI: Z = ZZZ
+        q = ((abs(pdg) // 10000) % 1000) * (1 if pdg > 0 else -1)
+    _PDG_CHARGE_CACHE[pdg] = q
+    return q
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 def make_pseudojets(pt, eta, phi, label, mass=PION_MASS):
     """Build PseudoJets from (pt, eta, phi) with a pion mass hypothesis.
-    The particle's label is stored in user_index so it survives clustering."""
+    `label` is stored in user_index so it survives clustering (cluster_jets
+    passes the track's position in the input arrays and maps it back to the
+    MC label / charge afterwards)."""
     pjets = []
     for i in range(len(pt)):
         # FIX 1: build the four-vector from PSEUDOrapidity.
@@ -56,8 +114,19 @@ def make_pseudojets(pt, eta, phi, label, mass=PION_MASS):
     return pjets
 
 
-def cluster_jets(pt, eta, phi, label, pdg=None, jet_def=None, pt_min=0, eta_max=1.0):
-    consts = make_pseudojets(pt, eta, phi, label)
+def cluster_jets(pt, eta, phi, label, pdg=None, charge=None, track_charge=None,
+                 jet_def=None, pt_min=0, eta_max=1.0):
+    """charge: optional dict label -> charge (int or None). Constituents whose
+    label is not in it get charge None (null in parquet).
+    track_charge: optional per-track charge array aligned with pt/eta/phi
+    (used for detector tracks: reconstructed sign from track_sel). If given,
+    it takes precedence over the label-based `charge` dict, so every track,
+    including fakes/duplicate labels, gets its own reconstructed charge."""
+    label_to_charge = charge if charge is not None else {}
+    label = np.asarray(label)
+    # cluster with user_index = position in the input arrays, so per-track
+    # info (label, charge) can be looked up unambiguously afterwards
+    consts = make_pseudojets(pt, eta, phi, np.arange(len(pt)))
     if len(consts) == 0:
         return []
 
@@ -77,7 +146,13 @@ def cluster_jets(pt, eta, phi, label, pdg=None, jet_def=None, pt_min=0, eta_max=
         if abs(j_eta) >= eta_max:
             continue
         cparts = j.constituents()
-        const_pdgs = [label_to_pdg.get(c.user_index(), 0) for c in cparts]
+        const_idx = [c.user_index() for c in cparts]
+        const_labels = [int(label[k]) for k in const_idx]
+        const_pdgs = [label_to_pdg.get(lab, 0) for lab in const_labels]
+        if track_charge is not None:
+            const_charges = [int(track_charge[k]) for k in const_idx]
+        else:
+            const_charges = [label_to_charge.get(lab) for lab in const_labels]
 
         out.append({
             "pt": j.pt(), "eta": j_eta, "phi": j.phi_std(),
@@ -86,7 +161,8 @@ def cluster_jets(pt, eta, phi, label, pdg=None, jet_def=None, pt_min=0, eta_max=
             "const_eta":   [c.eta() for c in cparts],
             "const_phi":   [c.phi_std() for c in cparts],
             "const_pdg":   const_pdgs,
-            "const_label": [c.user_index() for c in cparts],
+            "const_label": const_labels,
+            "const_charge": const_charges,
         })
     return out
 
@@ -184,7 +260,37 @@ def main():
                     help="number of events to process (-1 = all)")
     ap.add_argument("--pthat-outlier-factor", type=float, default=4.0,
                     help="reject events with pt_jet / pThat > this value")
+    ap.add_argument("--variation", default="base", choices=VARIATIONS,
+                    help="systematic variation applied to detector-level inputs "
+                         "(base = nominal analysis)")
+    ap.add_argument("--seed", type=int, default=1,
+                    help="RNG seed for stochastic variations (trkeff)")
+    ap.add_argument("--run-number", type=int, default=None,
+                    help="anchored run number, stored in the parquet (needed for the "
+                         "field polarity of the dphi* pair cut). Default: taken from the "
+                         "input path, e.g. .../LHC26c5/0/559423/14/BerkeleyTrees.root -> 559423")
     args = ap.parse_args()
+
+    rng = np.random.default_rng(args.seed)
+
+    # The MC tree has no run number: use the anchored run from the path
+    run_number = args.run_number if args.run_number is not None else run_number_from_path(args.input)
+    if run_number is None:
+        print("Warning: could not determine the anchored run number from the input path; "
+              "run_number = -1 (pass --run-number; needed for the dphi* pair cut)")
+        run_number = -1
+    print(f"Anchored run number: {run_number}")
+
+    # Tag outputs with the variation so base and varied products never collide:
+    #   jets_out.root            (base)
+    #   jets_out_var-trkeff_s1.root
+    if args.variation != "base":
+        var_tag = f"_var-{args.variation}_s{args.seed}"
+        for attr in ("output", "parquet"):
+            base, ext = os.path.splitext(getattr(args, attr))
+            setattr(args, attr, f"{base}{var_tag}{ext or '.root'}")
+        print(f"Systematic variation: {args.variation} (seed {args.seed})")
+        print(f"Outputs: {args.output}, {args.parquet}")
 
     # -----------------------------------------------------------------------
     # Histograms
@@ -224,7 +330,7 @@ def main():
         "jet_pt": [], "jet_eta": [], "jet_phi": [], "nconst": [],
         "const_pt": [], "const_eta": [], "const_phi": [], "const_pdg": [],
         "is_matched": [], "match_index": [], "match_pt": [], "match_dr": [],
-        "mc_weight": [], "mc_pThat": [], "const_label": [],
+        "mc_weight": [], "mc_pThat": [], "const_label": [], "const_charge": [],
     }
 
     def add_jet_row(event, level, jidx, jet, is_matched,
@@ -247,6 +353,7 @@ def main():
         rows["mc_weight"].append(weight)
         rows["mc_pThat"].append(pthat)
         rows["const_label"].append(jet["const_label"])
+        rows["const_charge"].append(jet["const_charge"])
 
     # -----------------------------------------------------------------------
     # anti-kt R=0.4
@@ -262,6 +369,9 @@ def main():
     ]
 
     SEL8_BIT = 0
+    # track_data_tracksel follows O2Physics PWGJE JTrackSel: bit 0 = trackSign
+    # (set if charge +1, clear if -1), bit 1 = globalTrack
+    TRACK_SIGN_BIT = 0
     GLOBAL_TRACK_BIT = 1
     PTHAT_OUTLIER_FACTOR = args.pthat_outlier_factor   # already a float from argparse
 
@@ -293,8 +403,15 @@ def main():
             d_phi = ak.to_numpy(chunk["track_data_phi"][ie])
             d_lab = ak.to_numpy(chunk["track_data_mclabel"][ie])
             d_sel = ak.to_numpy(chunk["track_data_tracksel"][ie]).astype(np.uint32)
+            # reconstructed charge from the JE trackSign bit (bit 0), same as in data
+            d_q   = ((d_sel & (1 << TRACK_SIGN_BIT)) != 0).astype(np.int8) * 2 - 1
             dmask = (d_pt >= 0.15) & (np.abs(d_eta) <= 0.9) & ((d_sel & (1 << GLOBAL_TRACK_BIT)) != 0)
-            d_pt, d_eta, d_phi, d_lab = d_pt[dmask], d_eta[dmask], d_phi[dmask], d_lab[dmask]
+            d_pt, d_eta, d_phi, d_lab, d_q = d_pt[dmask], d_eta[dmask], d_phi[dmask], d_lab[dmask], d_q[dmask]
+
+            # --- systematic variation on detector-level tracks ---
+            # (applied before jet reconstruction; MC particles untouched)
+            keep = track_syst_keep_mask(d_pt, args.variation, rng)
+            d_pt, d_eta, d_phi, d_lab, d_q = d_pt[keep], d_eta[keep], d_phi[keep], d_lab[keep], d_q[keep]
 
             # --- MC particles with selection ---
             p_pt  = ak.to_numpy(chunk["mc_particle_pt"][ie])
@@ -302,6 +419,11 @@ def main():
             p_phi = ak.to_numpy(chunk["mc_particle_phi"][ie])
             p_id  = ak.to_numpy(chunk["mc_particle_partID"][ie])
             p_pdg = ak.to_numpy(chunk["mc_particle_pdgcode"][ie])
+
+            # label -> charge (from PDG) from ALL MC particles, used for the
+            # particle-level jets. Detector jets use the reconstructed sign d_q.
+            charge_by_label = {int(pid): pdg_to_charge(pdg_val) for pid, pdg_val in zip(p_id, p_pdg)}
+
             pmask = (p_pt >= 0.15) & (np.abs(p_eta) <= 0.9)
             p_pt, p_eta, p_phi, p_id, p_pdg = p_pt[pmask], p_eta[pmask], p_phi[pmask], p_id[pmask], p_pdg[pmask]
 
@@ -309,9 +431,10 @@ def main():
             particle_pdg_map = {int(pid): int(pdg_val) for pid, pdg_val in zip(p_id, p_pdg)}
 
             det_jets  = cluster_jets(d_pt, d_eta, d_phi, d_lab, pdg=particle_pdg_map,
+                                     track_charge=d_q,
                                      jet_def=jet_def, pt_min=JET_PT_MIN, eta_max=JET_ETA_MAX)
             part_jets = cluster_jets(p_pt, p_eta, p_phi, p_id, pdg=p_pdg,
-                                     jet_def=jet_def, pt_min=JET_PT_MIN, eta_max=JET_ETA_MAX)
+                                     charge=charge_by_label, jet_def=jet_def, pt_min=JET_PT_MIN, eta_max=JET_ETA_MAX)
 
             # ---- pt,jet / pThat outlier rejection (event-level veto) ----
             # Uses ALL jets, before the high-pt-track removal, so outliers can't hide.
@@ -412,6 +535,9 @@ def main():
     # Write histograms with ROOT so errors are sqrt(sum of w^2)   (FIX 3)
     # -----------------------------------------------------------------------
     fout = ROOT.TFile(args.output, "RECREATE")
+    ROOT.TParameter("int")("syst_seed", args.seed).Write()
+    ROOT.TParameter("double")("pthat_outlier_factor", args.pthat_outlier_factor).Write()
+    ROOT.TNamed("syst_variation", args.variation).Write()
     for hist in h.values():
         hist.to_root().Write()
 
@@ -449,6 +575,11 @@ def main():
         "mc_weight":   np.asarray(rows["mc_weight"], dtype=np.float64),
         "mc_pThat":    np.asarray(rows["mc_pThat"], dtype=np.float32),
         "const_label": ak.Array(rows["const_label"]),
+        # int8: det = reconstructed sign (track_sel bit 0); part = PDG charge
+        # (null only for particles with an unknown PDG code)
+        "const_charge": ak.values_astype(ak.Array(rows["const_charge"]), np.int8),
+        # anchored run (same for all jets of the file); -1 if unknown
+        "run_number":  np.full(len(rows["event"]), run_number, dtype=np.int32),
     })
 
     arrow_table = ak.to_arrow_table(jets_ak)
