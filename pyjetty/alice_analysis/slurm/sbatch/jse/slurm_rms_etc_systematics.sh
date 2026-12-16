@@ -6,7 +6,12 @@
 #SBATCH --qos=shared
 #SBATCH --constraint=cpu
 #SBATCH --time=12:00:00
-#SBATCH --array=1-715
+##SBATCH --array=1-715   # original full run (17516 files / 25 per task); restore for a new systematic
+# Rerun of paireff_dphi0p01_deta0p008 job 63022360: tasks 297-347 were all cut off at
+# 09:31-09:34 on 2026-12-14 (322 NODE_FAIL, 348 cancelled). This range also covers the
+# 4 truncated response files 2/559361/{832,1439,280,301} (tasks 297, 307, 323, 324).
+# Submit with OUTJOBID=63022360 so the output goes into the original job directory.
+#SBATCH --array=297-348
 #SBATCH --exclude=nid004104,nid004160,nid004149
 #SBATCH --output=/global/cfs/projectdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/slurm-%A_%a.out
 #SBATCH --mem=20GB
@@ -138,7 +143,11 @@ case "$SYSTEMATIC" in
         ;;
 esac
 
-OUTBASE=/global/cfs/projectdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms_syst/${SYST_DIR}/${SLURM_ARRAY_JOB_ID}
+# OUTJOBID (optional): write into an existing job directory instead of a new one,
+# e.g. to rerun failed array tasks of job 63022360:
+#   sbatch --export=ALL,SYSTEMATIC=paireff,PAIR_DPHI_CUT=0.01,OUTJOBID=63022360 --array=297-348 slurm_rms_etc_systematics.sh
+OUTJOBID=${OUTJOBID:-$SLURM_ARRAY_JOB_ID}
+OUTBASE=/global/cfs/projectdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms_syst/${SYST_DIR}/${OUTJOBID}
 
 echo "=============================================="
 echo "SYSTEMATIC:          $SYSTEMATIC"

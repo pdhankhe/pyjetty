@@ -27,6 +27,7 @@ original 24-bin R_L binning from unfolded_tests.root / response_internals.root.
 """
 
 import os
+import re
 import sys
 
 import numpy as np
@@ -889,24 +890,86 @@ class ClosureInputs:
         return self.HIGH_PT_REBIN.get(key)
 
 
-def load_inputs():
+class _PerLabelFile:
+    """Look like one uproot file, but route each key to the per-label file whose
+    pair label (AA/AB/BB/rad) appears in the key, e.g.
+    'shape_closure/Shape_AB_pt015_w01_truth' -> unfolded_tests_AB_<sys>.root.
+    Used when unfolding_tests.C was run once per label instead of 'AA_AB_BB_rad'."""
+
+    def __init__(self, paths_by_label):
+        self._paths = dict(paths_by_label)
+        self._files = {}
+
+    def _file(self, lab):
+        if lab not in self._files:
+            self._files[lab] = uproot.open(self._paths[lab])
+        return self._files[lab]
+
+    def _label_of(self, key):
+        for lab in self._paths:
+            if re.search(rf"(^|[/_]){lab}(_|$)", key):
+                return lab
+        raise KeyError(f"cannot tell which pair label {key!r} belongs to")
+
+    def __getitem__(self, key):
+        return self._file(self._label_of(key))[key]
+
+    def __contains__(self, key):
+        try:
+            return key in self._file(self._label_of(key))
+        except KeyError:
+            return False
+
+    def keys(self, *args, **kwargs):
+        return [k for lab in self._paths for k in self._file(lab).keys(*args, **kwargs)]
+
+
+def _open(path_or_paths):
+    if isinstance(path_or_paths, dict):
+        return _PerLabelFile(path_or_paths)
+    return uproot.open(path_or_paths)
+
+
+DEFAULT_PATHS = dict(
+    unfolded=BASE + "unfolded.root",
+    unfolded1D=BASE + "unfolded1D.root",
+    preunfold_rm="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms/60403841/response_groomed_forunfolding_merged.root",
+    preunfold_data="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/data/60320414/AnalysisResultsMerged_groomedbins.root",
+    closure_tests_1D=BASE + "unfolded1D_tests.root",
+    closure_tests=BASE + "unfolded_tests.root",
+    response_internals=BASE + "response_internals.root",
+    closure_tests_rebinRL2=BASE + "unfolded_tests_AA_AB_BB_rad_rebinRL2.root",
+    unfolded_rebinRL2=BASE + "unfolded_rebinRL2.root",
+)
+
+
+def load_inputs(paths=None):
     """Open all ROOT files and build every histogram dict the closure notebooks need.
-    Returns a ClosureInputs namespace (attribute access, e.g. inp.h3_truth['AA'])."""
+    Returns a ClosureInputs namespace (attribute access, e.g. inp.h3_truth['AA']).
+
+    paths : optional dict overriding DEFAULT_PATHS (nominal files), e.g. the dict
+            from systematics/sys_config.get_paths(). closure_tests and
+            closure_tests_rebinRL2 may be a single file or a {label: file} dict
+            (one unfolding_tests.C output per pair label)."""
     import types
 
     inp = ClosureInputs()
+    P = dict(DEFAULT_PATHS)
+    if paths:
+        P.update({k: v for k, v in paths.items() if k in DEFAULT_PATHS})
+    inp.paths = P
 
     # ---- files ----
-    inp.f_unfolded        = uproot.open(BASE + "unfolded.root")
-    inp.f_unfolded1D      = uproot.open(BASE + "unfolded1D.root")
-    inp.f_preunfold_rm    = uproot.open("/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms/60403841/response_groomed_forunfolding_merged.root")
-    inp.f_preunfold_data  = uproot.open("/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/data/60320414/AnalysisResultsMerged_groomedbins.root")
-    inp.f_closure_tests_1D = uproot.open(BASE + "unfolded1D_tests.root")
-    inp.f_closure_tests   = uproot.open(BASE + "unfolded_tests.root")
-    inp.f_resp_int        = uproot.open(BASE + "response_internals.root")
+    inp.f_unfolded        = uproot.open(P["unfolded"])
+    inp.f_unfolded1D      = uproot.open(P["unfolded1D"])
+    inp.f_preunfold_rm    = uproot.open(P["preunfold_rm"])
+    inp.f_preunfold_data  = uproot.open(P["preunfold_data"])
+    inp.f_closure_tests_1D = uproot.open(P["closure_tests_1D"])
+    inp.f_closure_tests   = _open(P["closure_tests"])
+    inp.f_resp_int        = uproot.open(P["response_internals"])
     # RL-rebinned (12-bin R_L) counterparts
-    inp.f_closure_tests_rebin = uproot.open(BASE + "unfolded_tests_AA_AB_BB_rad_rebinRL2.root")
-    inp.f_unfolded_rebin      = uproot.open(BASE + "unfolded_rebinRL2.root")
+    inp.f_closure_tests_rebin = _open(P["closure_tests_rebinRL2"])
+    inp.f_unfolded_rebin      = uproot.open(P["unfolded_rebinRL2"])
 
     # ---- binnings / labels ----
     inp.n_iter = N_ITER
