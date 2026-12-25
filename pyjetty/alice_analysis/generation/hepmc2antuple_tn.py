@@ -56,6 +56,8 @@ class HepMC2antuple(hepmc2antuple_base.HepMC2antupleBase):
     
     if self.include_herwig_parton:
         self.fill_herwig_parton_info()
+    if self.pythia_partons_file:
+        self.fill_pythia_parton_info()
       
     self.finish()
     # print("finish event")
@@ -247,6 +249,25 @@ class HepMC2antuple(hepmc2antuple_base.HepMC2antupleBase):
           if evt_no < 10:
             print(f"Event {evt_no}: Parton {this_pid} with momentum ({this_px}, {this_py}, {this_pz}), energy {this_e}")
 
+  def fill_pythia_parton_info(self):
+    """Fill tree_ParentParton_jse from the hard_partons.txt written by
+    generation/pythia8/pythia_gen_write_hepmc_jse.py (one line per hard-process
+    parton: ev_index pid px py pz e ScatStatus). ev_index counts the written
+    events from 0, i.e. it is the ev_id given to the event here."""
+    print("Filling parton info from {} for PYTHIA events...".format(self.pythia_partons_file))
+    n = 0
+    with open(self.pythia_partons_file) as fh:
+      for line in fh:
+        if line.startswith('#') or not line.strip():
+          continue
+        ev, pid, px, py, pz, e, st = line.split()
+        ev = int(ev)
+        if ev >= self.ev_id:   # event not converted (e.g. --nev smaller than the file)
+          continue
+        self.t_parentparton.Fill(self.run_number, ev, float(px), float(py), float(pz), float(e), float(pid), float(st))
+        n += 1
+    print("  {} hard partons filled".format(n))
+
 #---------------------------------------------------------------
 if __name__ == '__main__':
   
@@ -263,7 +284,9 @@ if __name__ == '__main__':
   parser.add_argument('--jse', help='include additional tree for JSE information', action='store_true', default=False)
   parser.add_argument('--add-herwig-parton', help='save the herwig outgoing parton information', action='store_true', default=False)
   parser.add_argument('-l', '--herwig-log', help='path to the Herwig log file', type=str, required=False)
+  parser.add_argument('--select-charged', help='PYTHIA: keep only charged final-state particles (always on with --pythia-partons)', action='store_true', default=False)
+  parser.add_argument('--pythia-partons', help='hard_partons.txt from pythia_gen_write_hepmc_jse.py -> tree_ParentParton_jse', type=str, default=None)
   args = parser.parse_args()
   
-  converter = HepMC2antuple(input = args.input, output = args.output, as_data = args.as_data, hepmc = args.hepmc, nev = args.nev, gen = args.gen, no_progress_bar = args.no_progress_bar, include_parton = args.include_parton, include_D0 = args.include_D0, for_jse = args.jse, include_herwig_parton = args.add_herwig_parton, herwig_log_file = args.herwig_log)
+  converter = HepMC2antuple(input = args.input, output = args.output, as_data = args.as_data, hepmc = args.hepmc, nev = args.nev, gen = args.gen, no_progress_bar = args.no_progress_bar, include_parton = args.include_parton, include_D0 = args.include_D0, for_jse = args.jse, include_herwig_parton = args.add_herwig_parton, herwig_log_file = args.herwig_log, pythia_partons_file = args.pythia_partons, select_charged = args.select_charged)
   converter.main()

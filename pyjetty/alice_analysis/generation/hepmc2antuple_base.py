@@ -19,7 +19,7 @@ class HepMC2antupleBase(common_base.CommonBase):
   #---------------------------------------------------------------
   # Constructor
   #---------------------------------------------------------------
-  def __init__(self, input = '', output = '', as_data = False, hepmc = 2, nev = 0, gen = 'pythia', no_progress_bar = False, include_parton = False, include_D0 = False, for_jse = False, include_herwig_parton = False, herwig_log_file = None, include_status=False, **kwargs):
+  def __init__(self, input = '', output = '', as_data = False, hepmc = 2, nev = 0, gen = 'pythia', no_progress_bar = False, include_parton = False, include_D0 = False, for_jse = False, include_herwig_parton = False, herwig_log_file = None, include_status=False, pythia_partons_file = None, select_charged = False, **kwargs):
     super(HepMC2antupleBase, self).__init__(**kwargs)
     self.input = input
     self.output = output
@@ -34,6 +34,11 @@ class HepMC2antupleBase(common_base.CommonBase):
     self.include_herwig_parton = include_herwig_parton
     self.include_status = include_status
     self.herwig_log_file = herwig_log_file
+    self.pythia_partons_file = pythia_partons_file
+    # charged-only final state for PYTHIA (Herwig is always charged-only in
+    # select_particles). Forced on for the JSE fast-sim chain (--pythia-partons),
+    # so PYTHIA and Herwig gen trees contain the same particles.
+    self.select_charged = select_charged or (pythia_partons_file is not None)
 
   #---------------------------------------------------------------
   def init(self):
@@ -57,7 +62,7 @@ class HepMC2antupleBase(common_base.CommonBase):
     # self.t_D = ROOT.TNtuple('tree_D0_gen', 'tree_D0_gen', 'run_number:ev_id:ParticlePt:ParticleEta:ParticlePhi:ParticleRapidity:ParticlePID:MotherPID')
     if self.for_jse:
       self.t_j = ROOT.TNtuple('tree_Particle_jse', 'tree_Particle_jse', 'run_number:ev_id:ParticlePx:ParticlePy:ParticlePz:ParticleE:ParticlePID')
-    if self.include_herwig_parton:
+    if self.include_herwig_parton or self.pythia_partons_file:
       self.t_parentparton = ROOT.TNtuple('tree_ParentParton_jse', 'tree_ParentParton_jse', 'run_number:ev_id:ParticlePx:ParticlePy:ParticlePz:ParticleE:ParticlePID:ScatStatus')
 
     # run number will be a double - file size in MB
@@ -82,7 +87,7 @@ class HepMC2antupleBase(common_base.CommonBase):
   def accept_particle(self, part, status, end_vertex, pid, pdg, gen, parton=False):
 
     if gen == 'pythia':
-      return select_particles.accept_particle_pythia(part, status, end_vertex, pid, pdg, parton)
+      return select_particles.accept_particle_pythia(part, status, end_vertex, pid, pdg, parton, select_charged=self.select_charged)
     elif gen == 'herwig':
       return select_particles.accept_particle_herwig(part, status, end_vertex, pid, pdg, parton)
     elif gen == 'jewel':

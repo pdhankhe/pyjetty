@@ -6,12 +6,7 @@
 #SBATCH --qos=shared
 #SBATCH --constraint=cpu
 #SBATCH --time=12:00:00
-##SBATCH --array=1-715   # original full run (17516 files / 25 per task); restore for a new systematic
-# Rerun of paireff_dphi0p01_deta0p008 job 63022360: tasks 297-347 were all cut off at
-# 09:31-09:34 on 2026-12-14 (322 NODE_FAIL, 348 cancelled). This range also covers the
-# 4 truncated response files 2/559361/{832,1439,280,301} (tasks 297, 307, 323, 324).
-# Submit with OUTJOBID=63022360 so the output goes into the original job directory.
-#SBATCH --array=297-348
+#SBATCH --array=1-715
 #SBATCH --exclude=nid004104,nid004160,nid004149
 #SBATCH --output=/global/cfs/projectdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/slurm-%A_%a.out
 #SBATCH --mem=20GB
@@ -53,21 +48,28 @@
 #               sbatch --export=ALL,SYSTEMATIC=paireff,PAIR_DPHI_CUT=0.01 slurm_rms_etc_systematics.sh
 #             -> rms_syst/paireff_deta0p008/   (or paireff_dphi0p01_deta0p008/)
 #
-#   generator Generator dependence: Herwig fast simulation (eff_smear_run3.py
-#             --ENC, run inside slurm_jse_herwig_generate_events_perlmutter.sh)
+#   generator Generator dependence: fast simulation (eff_smear_run3.py --ENC)
+#             of Herwig or PYTHIA, made by
+#               herwig: slurm_jse_herwig_generate_events_perlmutter.sh
+#               pythia: slurm_jse_pythia_generate_events_perlmutter.sh
 #             -> fastsim_make_rms.py, which finds jets like anchmc_find_jets.py
 #             and makes the response matrices with make_rms_etc.py's code.
-#             Options: HERWIG_JOBID (required): job id of the Herwig production
-#                      SCALE_JSON (default: jse/herwig_scale_factors_<HERWIG_JOBID>.json,
-#                      from extract_herwig_scalefactors.py): pT-hat bin weights
+#             Options: GENERATOR (herwig | pythia, default herwig)
+#                      GEN_JOBID (required): job id of the generator production
+#                        (HERWIG_JOBID is still accepted for GENERATOR=herwig)
+#                      SCALE_JSON (default: jse/<GENERATOR>_scale_factors_<GEN_JOBID>.json,
+#                        from extract_herwig_scalefactors.py / extract_pythia_scalefactors.py):
+#                        pT-hat bin weights
 #             Needs a list of the fast-sim files, made once before submitting:
-#               ls .../herwiggen/tree_fastsim/<HERWIG_JOBID>/*gev/*/AnalysisResultsFastSim.root \
-#                  > .../herwiggen/tree_fastsim/<HERWIG_JOBID>/fastsim_filelist.txt
-#               sbatch --export=ALL,SYSTEMATIC=generator,HERWIG_JOBID=<id> --array=1-180 slurm_rms_etc_systematics.sh
+#               ls .../<GENERATOR>gen/tree_fastsim/<GEN_JOBID>/*gev/*/AnalysisResultsFastSim.root \
+#                  > .../<GENERATOR>gen/tree_fastsim/<GEN_JOBID>/fastsim_filelist.txt
+#               sbatch --export=ALL,SYSTEMATIC=generator,GENERATOR=herwig,GEN_JOBID=<id> --array=1-180 slurm_rms_etc_systematics.sh
+#               sbatch --export=ALL,SYSTEMATIC=generator,GENERATOR=pythia,GEN_JOBID=<id> --array=1-180 slurm_rms_etc_systematics.sh
 #             (--array: 4500 files / 25 per task = 180 tasks)
-#             -> rms_syst/generator_herwig<HERWIG_JOBID>/
-#             NOTE: compare with the SAME fast simulation run on Pythia, not
-#             with the nominal full-simulation response.
+#             -> rms_syst/generator_<GENERATOR><GEN_JOBID>/
+#             NOTE: the generator systematic is Herwig fast sim vs PYTHIA fast
+#             sim (same eff_smear_run3.py), NOT Herwig fast sim vs the nominal
+#             full-simulation response.
 #
 # To add a new systematic, add one block to the `case` statement below that
 # sets FINDJETS_ARGS, PARQUET_NAME, RM_ARGS and SYST_DIR (and FILELIST if it
@@ -110,24 +112,29 @@ case "$SYSTEMATIC" in
         ;;
 
     generator)
-        HERWIG_JOBID=${HERWIG_JOBID:-}
-        if [ -z "$HERWIG_JOBID" ]; then
-            echo "ERROR: SYSTEMATIC=generator needs HERWIG_JOBID (job id of the Herwig production)."
+        GENERATOR=${GENERATOR:-herwig}
+        case "$GENERATOR" in
+            herwig|pythia) ;;
+            *) echo "ERROR: unknown GENERATOR='$GENERATOR' (herwig | pythia)"; exit 1 ;;
+        esac
+        GEN_JOBID=${GEN_JOBID:-${HERWIG_JOBID:-}}
+        if [ -z "$GEN_JOBID" ]; then
+            echo "ERROR: SYSTEMATIC=generator needs GEN_JOBID (job id of the $GENERATOR production)."
             exit 1
         fi
-        FASTSIM_BASE=/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/tree_fastsim/${HERWIG_JOBID}
+        FASTSIM_BASE=/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/${GENERATOR}gen/tree_fastsim/${GEN_JOBID}
         FILELIST=${FASTSIM_BASE}/fastsim_filelist.txt
         if [ ! -f "$FILELIST" ]; then
             echo "ERROR: $FILELIST not found. Make it once before submitting:"
             echo "  ls ${FASTSIM_BASE}/*gev/*/AnalysisResultsFastSim.root > $FILELIST"
             exit 1
         fi
-        SCALE_JSON=${SCALE_JSON:-/global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/process/user/jse/herwig_scale_factors_${HERWIG_JOBID}.json}
+        SCALE_JSON=${SCALE_JSON:-/global/cfs/cdirs/alice/blianggi/mypyjetty/pyjetty/pyjetty/alice_analysis/process/user/jse/${GENERATOR}_scale_factors_${GEN_JOBID}.json}
         if [ ! -f "$SCALE_JSON" ]; then
-            echo "ERROR: scale factors $SCALE_JSON not found (run extract_herwig_scalefactors.py with jobid=${HERWIG_JOBID})."
+            echo "ERROR: scale factors $SCALE_JSON not found (run extract_${GENERATOR}_scalefactors.py for job ${GEN_JOBID})."
             exit 1
         fi
-        SYST_DIR="generator_herwig${HERWIG_JOBID}"
+        SYST_DIR="generator_${GENERATOR}${GEN_JOBID}"
         ;;
 
     "")
@@ -193,7 +200,7 @@ do
     echo "Processing line $i: $INFILE w/ pt-hat outlier factor of $PTHAT_OUTLIER_FACTOR ($SYSTEMATIC)"
 
     if [ "$SYSTEMATIC" == "generator" ]; then
-        # Herwig fast sim: find jets + response matrices in one step.
+        # Herwig / PYTHIA fast sim: find jets + response matrices in one step.
         # Weight = scale factor of this file's pT-hat bin (path .../<N>gev/...);
         # pT-hat per event comes from the matching generator-level file.
         PTHAT_BIN=$(echo "$INFILE" | grep -oE '/[0-9]+gev/' | tr -dc '0-9')

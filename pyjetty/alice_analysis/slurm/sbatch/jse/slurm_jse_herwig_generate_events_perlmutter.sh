@@ -161,8 +161,27 @@ fi
 [ -s "$HERWIG_LOG_FILE" ] || fail "no Herwig log $HERWIG_LOG_FILE (needed for the hard partons; regenerate this task)"
 
 cd $GENERATION_DIR
-srun process_convert_herwig_hepmc_perlmutter.sh $HEPMC_FILE $RUN_JOBID $SLURM_ARRAY_TASK_ID false true $HERWIG_LOG_FILE \
-    || fail "hepmc -> AnalysisResultsGen.root conversion failed"   # args: D0_tree, JSE_tree, herwig log file
+# Remove any AnalysisResultsGen.root left by an earlier (crashed) attempt, so the checks
+# below can only ever pass on a file written by THIS conversion.
+rm -f $GEN_OUTPUT_DIR/AnalysisResultsGen.root
+# hepmc2antuple_tn.py sometimes crashes in its teardown AFTER "file written" (segfault, or
+# "double free or corruption" that then hangs until the 8 h limit; job 63294267: 825/4500 tasks).
+# So: cap the conversion at CONVERT_TIMEOUT, and judge it by its output, not by its exit code.
+CONVERT_TIMEOUT=${CONVERT_TIMEOUT:-2h}
+timeout --kill-after=5m $CONVERT_TIMEOUT \
+    srun process_convert_herwig_hepmc_perlmutter.sh $HEPMC_FILE $RUN_JOBID $SLURM_ARRAY_TASK_ID false true $HERWIG_LOG_FILE
+CONVERT_RC=$?   # args above: D0_tree, JSE_tree, herwig log file
+if [ $CONVERT_RC -ne 0 ]; then
+    echo "WARNING: conversion exited with code $CONVERT_RC (124/137 = timed out); checking whether the output is complete anyway"
+    # Crash after writing: accept only if every event made it into the file
+    check_root $GEN_OUTPUT_DIR/AnalysisResultsGen.root PWGHF_TreeCreator/tree_ParentParton_jse PWGHF_TreeCreator/tree_Particle_jse \
+        || fail "hepmc -> AnalysisResultsGen.root conversion failed (exit $CONVERT_RC), output missing or incomplete"
+    NEV_OUT=$(python -c "import uproot,sys; print(uproot.open(sys.argv[1])['PWGHF_TreeCreator/tree_event_char'].num_entries)" \
+        $GEN_OUTPUT_DIR/AnalysisResultsGen.root 2>/dev/null)
+    [ "$NEV_OUT" == "$NEVENTS_PER_FILE" ] \
+        || fail "conversion exited with $CONVERT_RC and tree_event_char has '$NEV_OUT' events, expected $NEVENTS_PER_FILE"
+    echo "conversion crashed on exit but AnalysisResultsGen.root is complete ($NEV_OUT events): continuing"
+fi
 check_root $GEN_OUTPUT_DIR/AnalysisResultsGen.root PWGHF_TreeCreator/tree_ParentParton_jse \
     || fail "AnalysisResultsGen.root missing, unreadable or without hard partons"
 

@@ -606,7 +606,7 @@ void unfolding1D_tests(const TString& rm_file="/global/cfs/cdirs/alice/alicepro/
                        const TString& unfolded_file="/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/unfolded1D.root",
                        const TString& outfile="/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/unfolded1D_tests.root",
                        const TString& resp_name="roounfold_response_1D_groomed_oldversion",
-                       int iter=5, bool do_eff=true, bool do_purity=true) { 
+                       int iter=5, bool do_eff=false, bool do_purity=true) { 
     gROOT->SetBatch(true);
     TH1::SetDefaultSumw2(true);
     // RooUnfold::ErrorTreatment errorTreatment = RooUnfold::kCovariance;

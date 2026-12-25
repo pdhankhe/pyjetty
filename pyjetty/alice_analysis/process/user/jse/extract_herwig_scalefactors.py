@@ -8,7 +8,7 @@ import json
 # CONFIG
 # ─────────────────────────────────────────────
 
-jobid = "54380351"
+jobid = "63294267"
 # herwig_base   = "/rstorage/generators/herwig_alice/hepmc/1006458"
 herwig_base   = f"/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/generation/blianggi/herwiggen/hepmc/{jobid}"
 output_json   = f"herwig_scale_factors_{jobid}.json"  # will be read by the main plotting script

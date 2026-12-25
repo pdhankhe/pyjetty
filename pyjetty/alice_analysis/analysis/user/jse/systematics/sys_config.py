@@ -30,6 +30,9 @@ SYS_ROOTFILE_PATH = "/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/root
 RMS_SYS_JOB_PATH = "/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms_syst"
 DATA_JOB_PATH = "/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/data"
 
+# RM of the nominal unfolding: used by entries with rm_job="nominal"
+NOMINAL_RM = "/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms/60403841/response_groomed_forunfolding_merged.root"
+
 PLOT_BASE_PATH = "/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/plots/sys"
 
 LABELS = ["AA", "AB", "BB", "rad"]
@@ -41,20 +44,71 @@ ENV_VAR = "JSE_SYS"
 #   rm_job   : job id under rms_syst/<sys_str>/
 #   data_job : job id under data/
 #   title    : human-readable label drawn on the plots
+#   data_file: (optional) merged data file name inside data/<data_job>/,
+#              default AnalysisResultsMerged_groomedbins.root
+#   base     : (optional) key of another entry to compare this variation to in
+#              syst_eec.py (default: the nominal unfolding). E.g. the generator
+#              systematic is Herwig fast sim vs PYTHIA fast sim (same detector
+#              model), not Herwig fast sim vs the nominal full simulation.
+#   reference: (optional) True for an entry that is only a comparison baseline
+#              (e.g. pythia_fastsim), not a systematic on its own
+#   rm_job="nominal" : the variation is unfolded with the nominal RM (e.g. priors)
+#   group    : (optional) "unfolding" for the sources in UNFOLDING_SOURCES, which
+#              syst_eec.py combines as an RMS before adding to the total
+#   iter_offsets : (optional) the variation is the baseline unfolding itself, read
+#              at iteration + offset (regularization); it has no files of its own
+#   members  : (optional) keys of the entries this one combines (e.g. up/down);
+#              it has no files of its own
+#   combine  : with iter_offsets / members: "average" or "max" of |rel diff| per bin
 # ---------------------------------------------------------------------------
 SYSTEMATICS = {
     "trkeff": dict(sys_str="trkeff_s1", rm_job="62451396", data_job="60320414",
                    title="tracking efficiency"), # (seed 1)"),
     "paireff": dict(sys_str="paireff_dphi0p01_deta0p008", rm_job="63022360", data_job="62990593",
+                    data_file="AnalysisResultsMerged_groomedbins_pairdphi0p01_pairdeta0p008.root",
                     title=r"pair efficiency ($\Delta\varphi$ 0.01, $\Delta\eta$ 0.008)"),
-    "gendep": dict(sys_str="TBD", rm_job="TBD", data_job="60320414",
+    "gendep": dict(sys_str="generator_herwig63294267", rm_job="63445508", data_job="60320414",
+                   base="pythia_fastsim",
                    title="generator dependence"),
+    # PYTHIA through the same fast simulation as Herwig (eff_smear_run3.py, fastsim_make_rms.py):
+    # baseline of gendep. Generation job 63725428; set rm_job once the RM job has run.
+    "pythia_fastsim": dict(sys_str="generator_pythia63725428", rm_job="TBD", data_job="60320414",
+                           reference=True,
+                           title="PYTHIA fast simulation"),
+
+    # ---- unfolding systematics ----
+    "regularization": dict(sys_str="regularization", rm_job="nominal", data_job="60320414",
+                           group="unfolding", iter_offsets=(-1, +1), combine="average",
+                           title="regularization"),
+    # prior: give --sys prior (not the members) to syst_eec.py
+    "prior": dict(sys_str="prior", rm_job="nominal", data_job="60320414",
+                  group="unfolding", members=("prior_up", "prior_down"), combine="max",
+                  title="prior"),
+    "prior_up": dict(sys_str="prior_pt0p15_w0p1", rm_job="nominal", data_job="60320414",
+                     group="unfolding", title=r"prior $p_T^{+0.15}\,w^{+0.1}$"),
+    "prior_down": dict(sys_str="prior_ptm0p15_wm0p1", rm_job="nominal", data_job="60320414",
+                       group="unfolding", title=r"prior $p_T^{-0.15}\,w^{-0.1}$"),
+    # set rm_job and data_job once the jobs have run
+    "truncation": dict(sys_str="truncation_detpt15", rm_job="TBD", data_job="TBD",
+                       group="unfolding", title=r"truncation (det $p_T$ > 15 GeV)"),
+    "binning": dict(sys_str="binning_detw24", rm_job="TBD", data_job="TBD",
+                    group="unfolding", title="binning (24 det. weight bins)"),
 }
+
+# combined by syst_eec.py as sqrt(sum rel_diff^2 / N), N = number of these given with --sys
+UNFOLDING_SOURCES = ("regularization", "prior", "truncation", "binning")
 
 
 def chosen_sys(default="trkeff"):
     """Systematic to use: $JSE_SYS if set (run_all.py sets it), else `default`."""
     return os.environ.get(ENV_VAR, default)
+
+
+def describe(key):
+    """Labels and plot directory of `key`; works for every entry, no files needed."""
+    cfg = SYSTEMATICS[key]
+    return dict(key=key, sys_str=cfg["sys_str"], title=cfg["title"],
+                plot_dir=f"{PLOT_BASE_PATH}/{cfg['sys_str']}")
 
 
 def _build_paths(key):
@@ -67,8 +121,9 @@ def _build_paths(key):
         sys_str=s,
         title=cfg["title"],
         # --- inputs to the unfolding ---
-        preunfold_rm=f"{RMS_SYS_JOB_PATH}/{s}/{cfg['rm_job']}/response_groomed_forunfolding_merged.root",
-        preunfold_data=f"{DATA_JOB_PATH}/{cfg['data_job']}/AnalysisResultsMerged_groomedbins.root",
+        preunfold_rm=NOMINAL_RM if cfg["rm_job"] == "nominal" else
+                     f"{RMS_SYS_JOB_PATH}/{s}/{cfg['rm_job']}/response_groomed_forunfolding_merged.root",
+        preunfold_data=f"{DATA_JOB_PATH}/{cfg['data_job']}/{cfg.get('data_file', 'AnalysisResultsMerged_groomedbins.root')}",
         # --- unfold.C / unfold1D.C outputs ---
         unfolded=f"{d}/unfolded_{s}.root",
         unfolded_rebinRL2=f"{d}/unfolded_{s}_rebinRL2.root",
@@ -80,10 +135,11 @@ def _build_paths(key):
         # --- dump_response_internals.C output (Htruth/Hmeasured of the sys RM) ---
         response_internals=f"{d}/response_internals_{s}.root",
         plot_dir=f"{PLOT_BASE_PATH}/{s}",
+        base=cfg.get("base"),
     )
 
 
-_NOT_FILES = ("key", "sys_str", "title", "plot_dir")
+_NOT_FILES = ("key", "sys_str", "title", "plot_dir", "base")
 
 
 def _iter_files(p):
@@ -105,8 +161,12 @@ def get_paths(key, check=True, required=None):
     """
     if key not in SYSTEMATICS:
         raise ValueError(f"unknown systematic {key!r}; choose one of {sorted(SYSTEMATICS)}")
+    cfg = SYSTEMATICS[key]
+    if "iter_offsets" in cfg or "members" in cfg:
+        raise ValueError(f"systematic {key!r} has no unfolded files of its own; use it with syst_eec.py"
+                         + (f", or choose one of {list(cfg['members'])}" if "members" in cfg else ""))
     p = _build_paths(key)
-    if "TBD" in (p["sys_str"], SYSTEMATICS[key]["rm_job"]):
+    if "TBD" in (p["sys_str"], cfg["rm_job"], cfg["data_job"]):
         raise ValueError(f"systematic {key!r} is not fully defined yet (TBD in SYSTEMATICS)")
     if check:
         missing = [(n, f) for n, f in _iter_files(p)

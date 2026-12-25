@@ -43,7 +43,7 @@ static bool ensureParentDir(const TString& path) {
 void unfold1D(const TString& rm_file="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/rms/60403841/response_groomed_forunfolding_merged.root", //58411425
               const TString& data_file="/global/cfs/cdirs/alice/alicepro/hiccup/rstorage/alice/AnalysisResults/blianggi/jse/data/60320414/AnalysisResultsMerged_groomedbins.root",
               const TString& outfile="/global/cfs/cdirs/alice/blianggi/mypyjetty/storage/jse/rootfiles/unfolding/unfolded1D.root",
-              int iter=9, bool do_purity=true) {
+              int iter=9, bool do_purity=true, bool do_efficiency=false) {
     
     // gSystem->Load("libRooUnfold");
     // gSystem->Load("libRooUnfold.so");
@@ -106,7 +106,7 @@ void unfold1D(const TString& rm_file="/global/cfs/cdirs/alice/alicepro/hiccup/rs
         // TH1* htempFold1D = (TH1*)hfold1D->Clone(TString::Format("Baysian_Folded1Diter%d", i));
 
         // efficiency correction done here
-        if (do_purity) htempUnf1D->Divide(efficiency);   // final, efficiency-corrected
+        if (do_efficiency) htempUnf1D->Divide(efficiency);   // final, efficiency-corrected
         
         // Write histograms to output file
         htempUnf1D->Write();
@@ -118,11 +118,9 @@ void unfold1D(const TString& rm_file="/global/cfs/cdirs/alice/alicepro/hiccup/rs
     matrix1D->SetName("matrix1D");
     matrix1D->Write();
 
-    if (do_purity)
-    {
-        purity->Write();
-        efficiency->Write();
-    }
+    if (do_purity) purity->Write();
+    if (do_efficiency) efficiency->Write();
+    
     h1_raw->Write(); // note this raw data is now purity-corrected, use it to compare with folded result
 
     // Write output file
